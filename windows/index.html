@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes</title>
+  <link rel="icon" href="/icon.svg">
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <header>
+    <nav>
+      <button data-place="notes" data-icon="notes" aria-label="Notes"></button>
+      <button data-place="archive" data-icon="drawer" aria-label="Archive"></button>
+    </nav>
+    <button id="update" hidden></button>
+    <button id="cloud" data-icon="cloud" popovertarget="drive"></button>
+    <button data-icon="menu" popovertarget="menu" aria-label="Views and themes"></button>
+  </header>
+
+  <main id="board"></main>
+  <button id="next" title="New note (Ctrl+N)"><span class="caret"></span><span>Write here</span></button>
+
+  <dialog id="page" aria-label="Note">
+    <div class="bar">
+      <button id="back" data-icon="arrow_back" aria-label="Back" title="Back (Esc)"></button>
+      <span class="gap"></span>
+      <button id="pin"></button>
+      <button id="archive"></button>
+    </div>
+    <div id="editor"></div>
+    <div id="panel" hidden></div>
+    <div class="bar">
+      <button id="fonts" aria-label="Font" aria-controls="panel">Aa</button>
+      <button id="colors" aria-label="Background color" aria-controls="panel"><span class="dot"></span></button>
+    </div>
+  </dialog>
+
+  <aside id="menu" popover aria-label="Views and themes">
+    <h2>View</h2>
+    <div class="views" role="radiogroup" aria-label="View"></div>
+    <h2>Theme</h2>
+    <div class="themes" role="radiogroup" aria-label="Theme"></div>
+  </aside>
+  <aside id="drive" popover aria-label="Google Drive"></aside>
+</body>
+</html>

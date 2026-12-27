@@ -1,0 +1,79 @@
+<p align="center"><img src="windows/icon.svg" width="96" alt="Notes logo" /></p>
+<h1 align="center">Notes</h1>
+<p align="center">Calm Markdown notes for Windows and Android, kept in step through one small file in your own Google Drive.<br />
+  <a href="https://github.com/Tomas1802/quiet-notes/releases/latest"><b>Download for Windows or Android</b></a></p>
+
+<p align="center"><img src="docs/screenshots/windows.png" width="900" alt="The Windows app showing notes in different fonts and colors" /></p>
+
+## Features
+
+- **Markdown as you type:** headings, bold, lists and checkboxes take shape in place, and the markers get out of the way.
+- **A font and a color for each note:** 14 fonts and 7 paper colors.
+- **Four ways to look at your notes:** board, pages, lines or a pile.
+- **11 themes**, light and dark, or follow the system.
+- **Pin and archive.** To delete a note, clear its text.
+- **Saves by itself**, on the device first and then to Drive.
+- **No account, server or tracking.** Neither app signs in to anything; they read and write one file that you choose.
+
+![A note open in the Windows app, with the font picker](docs/screenshots/editor.png)
+
+<p>
+  <img src="docs/screenshots/phone-light.png" width="240" alt="The Android app in the board view" />
+  <img src="docs/screenshots/phone-pages.png" width="240" alt="The Android app in the pages view with a pink theme" />
+  <img src="docs/screenshots/phone-dark.png" width="240" alt="The Android app in the board view with a black theme" />
+</p>
+
+## Install
+
+**Windows:** download the file ending in `_x64-setup.exe` from the [latest release](https://github.com/Tomas1802/quiet-notes/releases/latest)
+and run it. No admin rights needed. New versions download in the background, and one click restarts into them.
+
+> Windows SmartScreen may warn about an unrecognized app because the installer isn't code-signed.
+> Choose **More info → Run anyway**.
+
+**Android** (8.0 or newer): download the `.apk` on your phone and open it. New versions install over the old one.
+
+## Sync
+
+1. On the phone, tap the cloud and create the notes file in Google Drive.
+2. On the PC, install [Google Drive for desktop](https://www.google.com/drive/download/) with the same account, click the cloud and
+   choose that file.
+
+When a note was changed in both places, the newest edit wins.
+
+## The file
+
+`notes.json.gz` is a gzipped JSON list with one row per note, so any unzip tool opens it:
+
+`[created, changed - created, pinned + 2 * archived, font, color, "text"]`
+
+Times are in milliseconds. A row with empty text is a deleted note, kept for 90 days so other devices hear about it.
+
+## Development
+
+The Android app is Kotlin and Jetpack Compose. The Windows app, in `windows/`, is Rust ([Tauri](https://tauri.app)) with plain
+JavaScript and CodeMirror. Both apps test that they can read a file written by the other (`shared/`).
+
+```sh
+./gradlew testDebugUnitTest installDebug        # Android
+
+cd windows
+npm install
+npm run tauri dev                               # run
+npm run dev                                     # design preview at localhost:5183/preview.html
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## Releasing
+
+1. Raise the version in `app/build.gradle.kts`, `windows/package.json`, `windows/src-tauri/Cargo.toml` and `windows/src-tauri/tauri.conf.json`.
+2. Push a tag like `v0.3.1`. The workflow publishes the signed Windows installer plus `latest.json`, which installed copies read.
+   It needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets.
+3. Run `./gradlew assembleRelease` on the PC that holds the Android key, then attach the APK with `gh release upload`.
+   A build signed with another key won't install over existing copies.
+
+## License
+
+[MIT](LICENSE) for the code. The fonts are under the [SIL Open Font License](app/src/main/assets/FONT_LICENSES.txt), and most icons are
+[Material Symbols](https://fonts.google.com/icons) (Apache 2.0).

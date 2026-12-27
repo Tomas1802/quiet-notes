@@ -1,0 +1,25 @@
+package dev.quiet.notes
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The Windows app reads and writes the same Drive file, so each side checks a file written by the other. */
+class SharedFormatTest {
+    private val now = 1_800_000_000_000
+
+    /** The same notes as in notes.rs. */
+    private val shared = listOf(
+        Note(now, now + 5, "# Title\n\"quoted\" / ñ 漢字 🌱\n- [x] done", font = 3, color = 5, pinned = true),
+        Note(now + 1, now + 9, "b", archived = true),
+        Note(now + 2),
+    )
+
+    @Test fun `reads what both apps write`() {
+        val mine = File("../shared/from-android.json.gz")
+        if (!mine.exists()) mine.writeBytes(encode(shared))
+        for (file in listOf(mine, File("../shared/from-windows.json.gz"))) {
+            if (file.exists()) assertEquals(file.name, shared, decode(file.readBytes()))
+        }
+    }
+}

@@ -1,0 +1,47 @@
+name: Release
+
+# Push a tag like v0.3.1 to build, sign and publish the Windows app.
+# Installed copies pick it up automatically through latest.json.
+# The Android app is attached afterwards from the PC that holds its signing key (see README).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: windows/src-tauri
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: windows
+          tagName: ${{ github.ref_name }}
+          releaseName: Notes ${{ github.ref_name }}
+          releaseBody: |
+            **Windows:** download the file ending in `_x64-setup.exe`. It updates itself from then on.
+            **Android:** download the `.apk` and open it on your phone.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

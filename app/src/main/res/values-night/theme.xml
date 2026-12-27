@@ -1,0 +1,6 @@
+<resources>
+    <color name="background">#172126</color>
+    <style name="Theme.Notes" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>
