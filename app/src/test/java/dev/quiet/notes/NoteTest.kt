@@ -21,6 +21,12 @@ class NoteTest {
         assertEquals(notes, decode(encode(notes)))
     }
 
+    @Test fun `every flag is kept`() {
+        val notes = List(16) { i -> Note(now + i, text = "a", pinned = i and 1 != 0, archived = i and 2 != 0, justified = i and 4 != 0, paged = i and 8 != 0) }
+        assertEquals(notes, decode(encode(notes)))
+        assertEquals(List(16) { it }, notes.map { it.flags })
+    }
+
     @Test fun `a new empty file holds no notes`() = assertEquals(emptyList<Note>(), decode(ByteArray(0)))
 
     @Test fun `foreign files are refused`() {

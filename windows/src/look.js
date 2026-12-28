@@ -21,6 +21,16 @@ export const colors = [
   { name: 'Iris', light: '#DAD3EE', dark: '#3E3660' },
 ]
 
+/** Colors for words. Each stays readable (4.5:1) on every paper of its kind. Notes store the names: never change them. */
+export const inks = [
+  { name: 'red', light: '#BC0E18', dark: '#FD9A8F' },
+  { name: 'orange', light: '#94490D', dark: '#F99E65' },
+  { name: 'green', light: '#056D21', dark: '#77C77E' },
+  { name: 'blue', light: '#0059C2', dark: '#88B6FA' },
+  { name: 'purple', light: '#8038BD', dark: '#CCA3FC' },
+  { name: 'pink', light: '#AC256A', dark: '#FC96BF' },
+]
+
 const theme = (name, dark, desk, paper, ink, soft, accent) => ({ name, dark, desk, paper, ink, soft, accent })
 export const themes = [
   theme('Fog', false, '#E6ECEE', '#FBFDFD', '#1C2B32', '#52646C', '#2C5F70'),

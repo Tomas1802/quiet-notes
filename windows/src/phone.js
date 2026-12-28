@@ -15,7 +15,7 @@ window.openDiagram = (source, { dark, ...colors }) => {
     desktop: false,
     onSave: (changed) => phone.save(changed),
     onDone: () => phone.done(),
-  })
+  }).done
 }
 
 window.drawDiagram = (key, source, dark, scale) => canvas.drawPng(unpack(source), dark, scale)

@@ -64,6 +64,7 @@ fun Home(
             .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.modified })
     }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
+    var held by rememberSaveable { mutableStateOf<Long?>(null) } // the note whose options are open
     val view = settings.arrangement
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
@@ -93,7 +94,7 @@ fun Home(
                 // On the board, pinned notes take the full width, so they need no section label.
                 span = { _, note -> if (note.pinned) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane },
             ) { i, note ->
-                NoteItem(note, view, last = i == shown.lastIndex, Modifier.animateItem(), cardModifier(note.id)) { onOpen(note.id) }
+                NoteItem(note, view, last = i == shown.lastIndex, Modifier.animateItem(), cardModifier(note.id), onHold = { held = note.id }) { onOpen(note.id) }
             }
         }
         if (!archive) {
@@ -108,6 +109,7 @@ fun Home(
         Sheet.Menu -> MenuSheet(store.drive, settings, onDrive = { sheet = Sheet.Drive }) { sheet = Sheet.None }
         Sheet.Drive -> DriveSheet(store) { sheet = Sheet.None }
     }
+    held?.let { NoteSheet(store, it) { held = null } }
 }
 
 @Composable
@@ -161,7 +163,7 @@ private fun NextPage(note: Note, onClick: () -> Unit, modifier: Modifier) {
 
 @Composable
 private fun Empty(archive: Boolean) {
-    val message = if (archive) "Nothing archived. Open a note and tap the drawer to put it away here."
+    val message = if (archive) "Nothing archived. Hold a note and choose Archive to put it away here."
     else "Nothing written yet. The blank page below is yours."
     Text(message, Modifier.padding(6.dp), style = NoteFonts[0].style(17f, MaterialTheme.colorScheme.onSurfaceVariant))
 }

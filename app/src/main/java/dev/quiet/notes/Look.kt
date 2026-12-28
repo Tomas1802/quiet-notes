@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -96,7 +97,24 @@ val NoteColors = listOf(
     NoteColor("Iris", Color(0xFFDAD3EE), Color(0xFF3E3660)),
 )
 
+/** A color for words, readable (4.5:1) on every paper of its kind. */
+class Ink(val name: String, val light: Color, val dark: Color) {
+    val now @Composable get() = if (darkTheme) dark else light
+}
+
+// Notes store the names, and look.js in the Windows app has the same list: never change them.
+val Inks = listOf(
+    Ink("red", Color(0xFFBC0E18), Color(0xFFFD9A8F)),
+    Ink("orange", Color(0xFF94490D), Color(0xFFF99E65)),
+    Ink("green", Color(0xFF056D21), Color(0xFF77C77E)),
+    Ink("blue", Color(0xFF0059C2), Color(0xFF88B6FA)),
+    Ink("purple", Color(0xFF8038BD), Color(0xFFCCA3FC)),
+    Ink("pink", Color(0xFFAC256A), Color(0xFFFC96BF)),
+)
+
 val Note.look get() = NoteFonts.getOrElse(font) { NoteFonts[0] }
+/** How the open note is written. */
+fun Note.pageStyle(ink: Color) = look.style(18f, ink).copy(textAlign = if (justified) TextAlign.Justify else TextAlign.Unspecified)
 val Note.paper @Composable get() = NoteColors.getOrElse(color) { NoteColors[0] }.now
 
 /** Three soft corners and one tight one, where the writing starts. */

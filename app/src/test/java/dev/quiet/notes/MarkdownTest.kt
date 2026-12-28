@@ -15,7 +15,7 @@ class MarkdownTest {
 
     /** What the editor shows with the caret at | in [text]. */
     private fun editing(text: String) =
-        markdown(text.replace("|", ""), Color.Black, Color.Blue, TextRange(text.indexOf('|'))).text.text
+        markdown(text.replace("|", ""), Color.Black, Color.Blue, caret = TextRange(text.indexOf('|'))).text.text
 
     /** Moves the caret from the first | to the second, and returns where it settles. */
     private fun move(text: String, to: Int): String {

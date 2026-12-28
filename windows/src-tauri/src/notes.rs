@@ -17,6 +17,15 @@ pub struct Note {
     pub color: i64,
     pub pinned: bool,
     pub archived: bool,
+    pub justified: bool,
+    /// Read page by page instead of scrolling.
+    pub paged: bool,
+}
+
+impl Note {
+    fn flags(&self) -> i64 {
+        self.pinned as i64 + 2 * self.archived as i64 + 4 * self.justified as i64 + 8 * self.paged as i64
+    }
 }
 
 const KEEP_DELETED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -39,11 +48,11 @@ pub fn merge(local: &[Note], remote: &[Note], now: i64) -> Vec<Note> {
         .collect()
 }
 
-/// One gzipped JSON row per note: [id, modified - id, pinned + 2 * archived, font, color, text].
+/// One gzipped JSON row per note: [id, modified - id, flags, font, color, text].
 pub fn encode(notes: &[Note]) -> io::Result<Vec<u8>> {
     let rows: Vec<_> = notes
         .iter()
-        .map(|n| (n.id, n.modified.saturating_sub(n.id), n.pinned as i64 + 2 * n.archived as i64, n.font, n.color, &n.text))
+        .map(|n| (n.id, n.modified.saturating_sub(n.id), n.flags(), n.font, n.color, &n.text))
         .collect();
     let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
     gzip.write_all(&serde_json::to_vec(&rows)?)?;
@@ -73,6 +82,8 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Note>> {
                 color: number(4)?,
                 pinned: flags & 1 != 0,
                 archived: flags & 2 != 0,
+                justified: flags & 4 != 0,
+                paged: flags & 8 != 0,
             })
         })
         .collect()
@@ -85,7 +96,7 @@ pub mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     pub fn note(id: i64, modified: i64, text: &str) -> Note {
-        Note { id, modified, text: text.into(), font: 0, color: 0, pinned: false, archived: false }
+        Note { id, modified, text: text.into(), font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false }
     }
 
     /// The same notes as in SharedFormatTest.kt.
@@ -94,6 +105,7 @@ pub mod tests {
             Note { font: 3, color: 5, pinned: true, ..note(NOW, NOW + 5, "# Title\n\"quoted\" / ñ 漢字 🌱\n- [x] done") },
             Note { archived: true, ..note(NOW + 1, NOW + 9, "b") },
             note(NOW + 2, NOW + 2, ""),
+            Note { justified: true, paged: true, ..note(NOW + 3, NOW + 4, "{red:one} two") },
         ]
     }
 
@@ -105,6 +117,15 @@ pub mod tests {
         }
         for file in [mine, "../../shared/from-android.json.gz"] {
             assert_eq!(decode(&std::fs::read(file).unwrap()), Some(shared()), "{file}");
+        }
+    }
+
+    #[test]
+    fn keeps_every_flag() {
+        for i in 0..16 {
+            let flag = |bit: i32| i & bit != 0;
+            let flagged = Note { pinned: flag(1), archived: flag(2), justified: flag(4), paged: flag(8), ..note(NOW, NOW, "a") };
+            assert_eq!(decode(&encode(&[flagged.clone()]).unwrap()), Some(vec![flagged]));
         }
     }
 

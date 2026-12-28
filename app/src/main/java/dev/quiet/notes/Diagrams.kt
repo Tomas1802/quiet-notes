@@ -64,6 +64,16 @@ fun putDiagram(text: String, old: Diagram?, caret: Int, source: String): Pair<St
     return text.replaceRange(place, place, before + block + after) to at(place + before.length)
 }
 
+/** The edit replaced [start] until [end] of the old text with [insert]. */
+data class Edit(val start: Int, val end: Int, val insert: String)
+
+fun editBetween(old: TextFieldValue, new: TextFieldValue): Edit {
+    // The selection settles it when repeated letters leave a doubt.
+    val start = minOf(old.text.commonPrefixWith(new.text).length, old.selection.min, new.selection.min)
+    val tail = minOf(old.text.commonSuffixWith(new.text).length, old.text.length - maxOf(start, old.selection.max), new.text.length - start)
+    return Edit(start, old.text.length - tail, new.text.substring(start, new.text.length - tail))
+}
+
 /**
  * Keeps an edit from breaking a diagram. Typing beside one gets a line of its own; Backspace below one, or anything that
  * would cut into it, selects it, so the next Backspace deletes it.
@@ -73,11 +83,8 @@ fun guardDiagrams(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     if (diagrams.isEmpty() || new.text == old.text) return new
     fun select(diagram: Diagram) = TextFieldValue(old.text, TextRange(diagram.from, diagram.to))
 
-    // The edit replaced start..<end of the old text. The selection settles it when repeated letters leave a doubt.
-    val start = minOf(old.text.commonPrefixWith(new.text).length, old.selection.min, new.selection.min)
+    val (start, end) = editBetween(old, new)
     val growth = new.text.length - old.text.length
-    val tail = minOf(old.text.commonSuffixWith(new.text).length, old.text.length - maxOf(start, old.selection.max), new.text.length - start)
-    val end = old.text.length - tail
     val erasing = old.selection.collapsed && end + growth == start
 
     val gaps = mutableListOf<Int>() // where the new text lacks a line break

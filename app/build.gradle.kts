@@ -34,8 +34,8 @@ android {
         applicationId = "dev.quiet.notes"
         minSdk = 26 // variable fonts
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
     buildTypes {
         // ponytail: signed with the debug key of the PC that builds it. Changing it means reinstalling; do that before any app store.

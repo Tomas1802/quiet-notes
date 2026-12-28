@@ -22,7 +22,7 @@ private val BULLET = Regex("""(?m)^[ \t]*([-*+]) (?!\[[ xX]\] )""")
 private val TASK = Regex("""(?m)^[ \t]*([-*+] \[([ xX])\]) (.*)$""")
 private val LINE_MARK = Regex("""^(?:#{1,3} +|> ?)(?=\S)""")
 /** A block of code between ``` lines, where # and > are ordinary characters. */
-private val CODE = Regex("""(?ms)^```.*?(?:^```[^\n]*|\z)""")
+val CODE = Regex("""(?ms)^```.*?(?:^```[^\n]*|\z)""")
 private val LIST_PREFIX = Regex("""^[ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d{1,9}\. )""")
 
 // ponytail: regexes, so formatting inside `code` still applies. Swap in a real parser if that ever matters.
@@ -46,23 +46,26 @@ private fun lineMark(text: String, lineStart: Int, line: String): String? =
 
 // ponytail: the whole note is laid out again on every key; past this it shows plain Markdown to keep typing quick.
 private const val MAX_STYLED_CHARS = 15_000
-private fun isLong(text: String) = text.length - findDiagrams(text).sumOf { it.to - it.from } > MAX_STYLED_CHARS
+fun isLong(text: String) = text.length - findDiagrams(text).sumOf { it.to - it.from } > MAX_STYLED_CHARS
 
 /** What a diagram shows as in the text: a blank as tall as its picture, which the editor draws on top. */
 private const val PICTURE = '\u00A0'
 
 /** [text] with every diagram as so many [PICTURE]s: the same length, but nothing in them looks like Markdown. */
-private fun blankDiagrams(text: String) = findDiagrams(text)
+fun blankDiagrams(text: String) = findDiagrams(text)
     .fold(text) { rest, d -> rest.replaceRange(d.from, d.to, PICTURE.toString().repeat(d.to - d.from)) }
 
 /**
  * Styles Markdown and hides its markers. The ones around the words the [caret] touches stay, dimmed, so they can be edited.
  * [pictures] are the line heights that make room for each diagram.
  */
-fun markdown(text: String, ink: Color, accent: Color, caret: TextRange? = null, pictures: List<TextUnit> = emptyList()): TransformedText {
+fun markdown(
+    text: String, ink: Color, accent: Color, dark: Boolean = false, caret: TextRange? = null, pictures: List<TextUnit> = emptyList(),
+    plain: Boolean = isLong(text),
+): TransformedText {
     val hidden = mutableListOf<IntRange>()
     val source = blankDiagrams(text)
-    val styled = if (isLong(text)) AnnotatedString(source) else style(source, ink, accent, caret, hidden)
+    val styled = if (plain) AnnotatedString(source) else style(source, ink, accent, dark, caret, hidden)
     val shown = buildAnnotatedString {
         append(styled)
         findDiagrams(text).forEachIndexed { i, diagram ->
@@ -74,7 +77,7 @@ fun markdown(text: String, ink: Color, accent: Color, caret: TextRange? = null, 
 }
 
 /** Styles [source] without changing its length, and adds the markers to hide to [hidden]. */
-private fun style(source: String, ink: Color, accent: Color, caret: TextRange?, hidden: MutableList<IntRange>): AnnotatedString {
+private fun style(source: String, ink: Color, accent: Color, dark: Boolean, caret: TextRange?, hidden: MutableList<IntRange>): AnnotatedString {
     val tasks = TASK.findAll(source).toList()
     val bullets = BULLET.findAll(source).toList()
     val shown = StringBuilder(source)
@@ -103,6 +106,11 @@ private fun style(source: String, ink: Color, accent: Color, caret: TextRange?, 
             if (t.groupValues[2] != " " && t.groupValues[3].isNotEmpty()) {
                 style(t.at(3), SpanStyle(color = faded, textDecoration = TextDecoration.LineThrough))
             }
+        }
+        for (words in findInks(source)) {
+            val color = Inks.first { it.name == words.name }
+            style(words.start until words.end, SpanStyle(color = if (dark) color.dark else color.light))
+            hidden += listOf(words.from until words.start, words.end until words.to)
         }
         for ((regex, look) in INLINE) for (m in regex.findAll(source)) {
             style(m.at(2), look)
@@ -136,9 +144,14 @@ private fun AnnotatedString.without(ranges: List<IntRange>) = buildAnnotatedStri
 
 /**
  * Enter continues a list, Enter on an empty item ends it, Enter before a heading makes room above it,
- * and Backspace right after a marker removes the marker. Diagrams stay whole.
+ * and Backspace right after a marker removes the marker. Diagrams stay whole, and words keep their colors.
  */
-fun smartEdit(old: TextFieldValue, new: TextFieldValue): TextFieldValue = skipHidden(old, editLine(old, guardDiagrams(old, new)))
+fun smartEdit(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+    val guarded = guardDiagrams(old, new)
+    if (isLong(old.text)) return skipHidden(old, editLine(old, guarded))
+    val (from, to) = overInks(old, guarded)
+    return skipHidden(from, mendInks(from, editLine(from, to)))
+}
 
 private fun editLine(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val caret = old.selection.start
@@ -164,8 +177,9 @@ private fun editLine(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     }
 }
 
-/** Keeps the caret off diagrams, and out of a hidden heading or quote marker, where typing would break the heading. */
-fun skipHidden(old: TextFieldValue, new: TextFieldValue): TextFieldValue = skipMarker(old, skipDiagrams(old, new))
+/** Keeps the caret off diagrams, and out of a hidden heading, quote or color marker, where typing would break it. */
+fun skipHidden(old: TextFieldValue, new: TextFieldValue): TextFieldValue =
+    skipMarker(old, skipDiagrams(old, new)).let { if (isLong(it.text)) it else skipInks(it) }
 
 private fun skipMarker(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val caret = new.selection.start
@@ -183,7 +197,7 @@ private fun nextPrefix(prefix: String) = prefix
     .replace(Regex("""\[[xX]\]"""), "[ ]")
 
 /** Every checkbox as its position and label, for screen readers. */
-fun tasks(text: String): List<Pair<Int, String>> = TASK.findAll(text).map { it.at(1).first to it.groupValues[3] }.toList()
+fun tasks(text: String): List<Pair<Int, String>> = TASK.findAll(text).map { it.at(1).first to withoutInks(it.groupValues[3]) }.toList()
 
 /** Flips the checkbox touching caret position [offset], or returns null if there is none. */
 fun toggleTask(text: String, offset: Int): String? {

@@ -10,10 +10,12 @@
 - **Markdown as you type:** headings, bold, lists and checkboxes take shape in place, and the markers get out of the way.
 - **Diagrams inside notes**, drawn with [Excalidraw](https://excalidraw.com): boxes, arrows that stay attached, text, and import from
   Mermaid. On Windows you can export them as PNG or SVG.
-- **A font and a color for each note:** 14 fonts and 7 paper colors.
+- **A font and a color for each note:** 14 fonts and 7 paper colors, plus 6 colors for single words and justified text.
+- **Long notes read like a book:** choose to scroll a note or to turn its pages.
+- **Work with Claude:** connect [Claude Code](https://claude.com/claude-code) on Windows and watch it write and draw in your notes.
 - **Four ways to look at your notes:** board, pages, lines or a pile.
 - **11 themes**, light and dark, or follow the system.
-- **Pin and archive.** To delete a note, clear its text.
+- **Hold a note** (or right-click it) to pin, archive or delete it, or to change its look.
 - **Saves by itself**, on the device first and then to Drive.
 - **No account, server or tracking.** Neither app signs in to anything; they read and write one file that you choose.
 
@@ -45,14 +47,25 @@ and run it. No admin rights needed. New versions download in the background, and
 
 When a note was changed in both places, the newest edit wins.
 
+## Connect Claude
+
+On Windows, click the speech bubble, then **Look for Claude**, and choose the folder where your Claude Code session runs. In that
+session, type `/quiet-notes` and what you want, such as "draw how our login works in a new note". Every change shows up as it
+happens, and you can undo each one.
+
+The app puts two things in that folder: a skill that teaches Claude the app (`.claude/skills/quiet-notes`), and a copy of every note
+that isn't archived (`notes-live`). Both hide themselves from git, and **Disconnect** removes them. Claude can't delete notes. What it
+reads is sent to Anthropic.
+
 ## The file
 
 `notes.json.gz` is a gzipped JSON list with one row per note, so any unzip tool opens it:
 
-`[created, changed - created, pinned + 2 * archived, font, color, "text"]`
+`[created, changed - created, pinned + 2 * archived + 4 * justified + 8 * pages, font, color, "text"]`
 
 Times are in milliseconds. A row with empty text is a deleted note, kept for 90 days so other devices hear about it.
-A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`.
+A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`. So are colored words:
+`{red:like these}`.
 
 ## Development
 

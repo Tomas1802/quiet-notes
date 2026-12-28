@@ -14,6 +14,7 @@
       <button data-place="archive" data-icon="drawer" aria-label="Archive"></button>
     </nav>
     <button id="update" hidden></button>
+    <button id="claude" data-icon="claude" popovertarget="claudePanel"></button>
     <button id="cloud" data-icon="cloud" popovertarget="drive"></button>
     <button data-icon="menu" popovertarget="menu" aria-label="Views and themes"></button>
   </header>
@@ -25,19 +26,24 @@
     <div class="bar">
       <button id="back" data-icon="arrow_back" aria-label="Back" title="Back (Esc)"></button>
       <span class="gap"></span>
-      <button id="pin"></button>
-      <button id="archive"></button>
+      <button id="mode"></button>
     </div>
-    <div id="editor"></div>
+    <div id="editor" data-when="writing"></div>
+    <div id="reader" data-when="reading" tabindex="0" role="group" aria-label="Pages"></div>
     <div id="panel" hidden></div>
-    <div class="bar">
-      <button id="fonts" aria-label="Font" aria-controls="panel">Aa</button>
-      <button id="colors" aria-label="Background color" aria-controls="panel"><span class="dot"></span></button>
+    <div class="bar" data-when="writing">
+      <button id="ink" aria-label="Word color" title="Word color" aria-controls="panel"><span class="letter">A</span></button>
       <button id="draw" data-icon="diagram" aria-label="Add a diagram" title="Add a diagram"></button>
+    </div>
+    <div class="bar turns" data-when="reading">
+      <button id="earlier" data-icon="back" aria-label="Previous page"></button>
+      <output id="count"></output>
+      <button id="later" data-icon="next" aria-label="Next page"></button>
     </div>
   </dialog>
 
   <div id="canvas" hidden></div>
+  <dialog id="options" aria-label="Note options"></dialog>
 
   <aside id="menu" popover aria-label="Views and themes">
     <h2>View</h2>
@@ -46,5 +52,6 @@
     <div class="themes" role="radiogroup" aria-label="Theme"></div>
   </aside>
   <aside id="drive" popover aria-label="Google Drive"></aside>
+  <aside id="claudePanel" popover aria-label="Claude"></aside>
 </body>
 </html>

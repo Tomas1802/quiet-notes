@@ -1,5 +1,6 @@
 // Both apps draw the same icons, so read them from the Android folder.
 const files = import.meta.glob('../../app/src/main/res/drawable/ic_*.xml', { query: '?raw', import: 'default', eager: true })
+const own = import.meta.glob('./icons/*.xml', { query: '?raw', import: 'default', eager: true }) // only on Windows
 
 function toSvg(xml) {
   const size = xml.match(/viewportWidth="(\d+)"/)[1]
@@ -13,4 +14,4 @@ function toSvg(xml) {
   return `<svg viewBox="0 0 ${size} ${size}" aria-hidden="true">${paths.join('')}</svg>`
 }
 
-export const icon = (name) => toSvg(files[`../../app/src/main/res/drawable/ic_${name}.xml`])
+export const icon = (name) => toSvg(own[`./icons/${name}.xml`] ?? files[`../../app/src/main/res/drawable/ic_${name}.xml`])

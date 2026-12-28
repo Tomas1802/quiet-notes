@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod claude;
 mod notes;
 mod store;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
+use claude::{Claude, Files, Scan};
 use notes::Note;
 use store::{drive_folder, Snapshot, Store, FILE_NAME};
 use tauri::{AppHandle, Manager, State, WindowEvent};
@@ -46,6 +49,47 @@ async fn disconnect(store: State<'_, Store>) -> Result<Snapshot, String> {
     Ok(store.sync())
 }
 
+#[tauri::command]
+async fn claude_scan() -> Scan {
+    claude::scan()
+}
+
+#[tauri::command]
+fn claude_folder(claude: State<'_, Claude>) -> Option<PathBuf> {
+    claude.folder()
+}
+
+#[tauri::command]
+async fn claude_pick(app: AppHandle) -> Option<PathBuf> {
+    app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok())
+}
+
+#[tauri::command]
+async fn claude_connect(claude: State<'_, Claude>, folder: PathBuf, skill: String) -> Result<(), String> {
+    claude.connect(&folder, &skill)
+}
+
+#[tauri::command]
+async fn claude_disconnect(claude: State<'_, Claude>, names: Vec<String>) -> Result<(), String> {
+    claude.disconnect(&names);
+    Ok(())
+}
+
+#[tauri::command]
+async fn claude_read(claude: State<'_, Claude>, seen: HashMap<String, i64>) -> Result<Files, String> {
+    claude.read(&seen)
+}
+
+#[tauri::command]
+async fn claude_write(claude: State<'_, Claude>, name: String, text: String, expected: Option<i64>) -> Result<Option<i64>, String> {
+    claude.write(&name, &text, expected)
+}
+
+#[tauri::command]
+async fn claude_remove(claude: State<'_, Claude>, name: String, expected: i64) -> Result<(), String> {
+    claude.remove(&name, expected)
+}
+
 fn main() {
     tauri::Builder::default()
         // Two copies would overwrite each other's local file, so a second launch just shows the first.
@@ -58,7 +102,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            app.manage(Store::open(app.path().app_data_dir()?)?);
+            let folder = app.path().app_data_dir()?;
+            app.manage(Store::open(folder.clone())?);
+            app.manage(Claude::open(&folder));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -68,10 +114,24 @@ fn main() {
                     eprintln!("{why}");
                 }
                 let _ = window.hide(); // Drive may be slow; everything is already safe on this PC
+                window.state::<Claude>().sleep();
                 store.sync();
             }
         })
-        .invoke_handler(tauri::generate_handler![sync, put, connect, disconnect])
+        .invoke_handler(tauri::generate_handler![
+            sync,
+            put,
+            connect,
+            disconnect,
+            claude_scan,
+            claude_folder,
+            claude_pick,
+            claude_connect,
+            claude_disconnect,
+            claude_read,
+            claude_write,
+            claude_remove
+        ])
         .run(tauri::generate_context!())
         .expect("Notes could not start");
 }

@@ -1,21 +1,30 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-import { EditorState, StateField, Transaction } from '@codemirror/state'
+import { EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { diagramChange, findDiagrams, outsideDiagrams, picture } from './diagram.js'
+import { difference } from './claude.js'
+import { diagramChange, findDiagrams, picture } from './diagram.js'
+import { copied, findInks, inkAt, inkChange, pieces } from './ink.js'
 
 const HINT = '# Title\n**bold**, *italic*\n- list\n- [ ] to do'
+const VISIT_MS = 3500
 const LIST = /^([ \t]*)([-*+])(?: \[([ xX])\])? /
 
 const LINE_MARK = /^(?:#{1,3} +|> ?)(?=\S)/
 const INLINE_MARKS = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark'])
 
-function inCodeBlock(state, at) {
-  for (let node = syntaxTree(state).resolveInner(at, 1); node; node = node.parent) if (node.name === 'FencedCode') return true
+function inside(state, at, ...names) {
+  for (let node = syntaxTree(state).resolveInner(at, 1); node; node = node.parent) if (names.includes(node.name)) return true
   return false
 }
+const inCodeBlock = (state, at) => inside(state, at, 'FencedCode')
+
+/** Colored words, shifted by `offset`. In code, braces are ordinary characters. */
+const inksIn = (state, text = state.doc.toString(), offset = 0) => findInks(text)
+  .map((ink) => ({ name: ink.name, from: ink.from + offset, start: ink.start + offset, end: ink.end + offset, to: ink.to + offset }))
+  .filter((ink) => !inside(state, ink.from, 'FencedCode', 'InlineCode'))
 
 /** Where the visible text of a heading or quote starts. In a code block, # and > are ordinary characters. */
 function textStart(state, line) {
@@ -43,10 +52,10 @@ class Mark extends WidgetType {
 
 const hide = Decoration.replace({})
 
-/** Heading and quote markers are always hidden; the ones around a word show only while the caret touches it. */
+/** Heading, quote and color markers are always hidden; the ones around a word show only while the caret touches it. */
 function marks(view) {
   const found = []
-  const lineMarks = []
+  const fixed = []
   const caret = view.hasFocus && view.state.selection.main
   for (const { from, to } of view.visibleRanges) {
     for (let at = from; at <= to;) {
@@ -60,7 +69,11 @@ function marks(view) {
         if (checked && end + 1 < line.to) found.push(Decoration.mark({ class: 'done' }).range(end + 1, line.to))
       }
       const start = textStart(view.state, line)
-      if (start > line.from) lineMarks.push(hide.range(line.from, start))
+      if (start > line.from) fixed.push(hide.range(line.from, start))
+      for (const ink of inksIn(view.state, line.text, line.from)) {
+        fixed.push(hide.range(ink.from, ink.start), hide.range(ink.end, ink.to))
+        found.push(Decoration.mark({ class: `ink ${ink.name}` }).range(ink.start, ink.end))
+      }
       at = line.to + 1
     }
     syntaxTree(view.state).iterate({
@@ -72,7 +85,7 @@ function marks(view) {
       },
     })
   }
-  return { decorations: Decoration.set([...found, ...lineMarks], true), lineMarks: Decoration.set(lineMarks, true) }
+  return { decorations: Decoration.set([...found, ...fixed], true), fixed: Decoration.set(fixed, true) }
 }
 
 const live = ViewPlugin.fromClass(class {
@@ -84,7 +97,7 @@ const live = ViewPlugin.fromClass(class {
     }
   }
 }, {
-  provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.lineMarks ?? Decoration.none),
+  provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.fixed ?? Decoration.none),
   decorations: (plugin) => plugin.decorations,
   eventHandlers: {
     mousedown(event, view) {
@@ -96,6 +109,58 @@ const live = ViewPlugin.fromClass(class {
       return true
     },
   },
+})
+
+// ---- colored words ----
+
+/** Mends colors that an edit cut through: what's left of the words keeps its color, piece by piece. */
+const keepInks = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged) return tr
+  const { changes, newDoc } = tr
+  const kept = (from, to) => changes.mapPos(to, -1) - changes.mapPos(from, 1) === to - from
+  const mends = inksIn(tr.startState).flatMap(({ name, from, start, end, to }) => {
+    const [opened, closed] = [kept(from, start), kept(end, to)]
+    if (!opened && !closed) return []
+    const at = changes.mapPos(start, opened ? -1 : 1)
+    const words = newDoc.sliceString(at, Math.max(at, changes.mapPos(end, closed ? 1 : -1)))
+    return pieces(words).flatMap(([a, b], i, all) => {
+      const [first, last] = [at + a, at + b]
+      const [open, close] = [i === 0 && opened, i === all.length - 1 && closed]
+      if (first === last) return [open && { from: first - (start - from), to: first }, close && { from: last, to: last + 1 }]
+      return [!open && { from: first, insert: `{${name}:` }, !close && { from: last, insert: '}' }]
+    }).filter(Boolean)
+  })
+  return mends.length ? [tr, { changes: mends, sequential: true }] : tr
+})
+
+/** Typing at the edge of a colored word: letters join the word, anything else stays outside. */
+const joinInks = EditorView.inputHandler.of((view, from, to, text) => {
+  const ink = from === to && inksIn(view.state).find((i) => [i.from, i.start, i.end, i.to].includes(from))
+  if (!ink) return false
+  const joins = /^[\p{L}\p{N}\p{M}'’]/u.test(text)
+  const at = from <= ink.start ? (joins ? ink.start : ink.from) : (joins ? ink.end : ink.to)
+  if (at === from) return false
+  view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.type', scrollIntoView: true })
+  return true
+})
+
+/** Before a key moves or deletes toward `side`, steps the caret over a hidden color marker, so no key press seems lost. */
+const stepOverInk = (side) => ({ state, dispatch }, extend) => {
+  const { main } = state.selection
+  if (!main.empty && !extend) return false
+  for (const ink of inksIn(state)) {
+    for (const [near, far] of side < 0 ? [[ink.start, ink.from], [ink.to, ink.end]] : [[ink.from, ink.start], [ink.end, ink.to]]) {
+      if (main.head !== near) continue
+      dispatch(state.update({ selection: { anchor: extend ? main.anchor : far, head: far } }))
+      return false
+    }
+  }
+  return false
+}
+const inkKeys = [['ArrowLeft', -1], ['ArrowRight', 1], ['Backspace', -1], ['Delete', 1]].flatMap(([key, side]) => {
+  const step = stepOverInk(side)
+  const shift = key.startsWith('Arrow') ? (view) => step(view, true) : undefined
+  return [{ key, run: step, shift }, { key: `Mod-${key}`, run: step, shift }]
 })
 
 // ---- diagrams ----
@@ -183,6 +248,32 @@ function endQuote({ state, dispatch }) {
   return true
 }
 
+// ---- what Claude writes ----
+
+class Visitor extends WidgetType {
+  eq() { return true }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = 'visitor'
+    el.setAttribute('aria-hidden', 'true')
+    return el
+  }
+}
+const visit = StateEffect.define()
+/** Marks the words that Claude just changed, for a moment. */
+const visits = StateField.define({
+  create: () => Decoration.none,
+  update(marks, tr) {
+    const now = tr.effects.find((e) => e.is(visit))
+    if (!now) return marks.map(tr.changes)
+    if (!now.value) return Decoration.none
+    const { from, to } = now.value
+    const caret = Decoration.widget({ widget: new Visitor(), side: 1 }).range(to)
+    return Decoration.set(from < to ? [Decoration.mark({ class: 'visited' }).range(from, to), caret] : [caret])
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
 const dim = 'color-mix(in srgb, currentColor 40%, transparent)'
 const highlight = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.5em' },
@@ -201,16 +292,18 @@ const unixLines = (text) => text.replace(/\r\n?/g, '\n')
 
 /**
  * A Markdown editor that styles as you type. `onChange` hears only the person's own edits,
- * `openDiagram` which diagram was clicked, and `dark` tells how to draw them.
+ * `onCaret` when the caret moves, `openDiagram` which diagram was clicked, and `dark` tells how to draw them.
  */
-export function createEditor(parent, { onChange, openDiagram, dark }) {
+export function createEditor(parent, { onChange, onCaret, openDiagram, dark }) {
   let loading = false
+  let visitTimer
   const hint = document.createElement('span')
   hint.className = 'hint'
   hint.textContent = HINT
   const extensions = [
     history(),
     keymap.of([
+      ...inkKeys,
       { key: 'ArrowLeft', run: stepOut },
       { key: 'Mod-ArrowLeft', run: stepOut },
       { key: 'Backspace', run: selectDiagram },
@@ -223,13 +316,18 @@ export function createEditor(parent, { onChange, openDiagram, dark }) {
     syntaxHighlighting(highlight),
     live,
     diagramBlocks({ dark, openDiagram: (at) => openDiagram(diagramAt(at)) }),
+    visits,
     guardDiagrams,
+    keepInks,
+    joinInks,
     skipHidden,
+    EditorView.clipboardOutputFilter.of((text, { doc, selection: { main } }) => (main.empty ? text : copied(doc.toString(), main.from, main.to))),
     placeholder(hint),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'sentences', 'aria-label': 'Note text' }),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !loading) onChange(update.state.doc.toString())
+      if (update.selectionSet) onCaret()
     }),
   ]
   const view = new EditorView({ parent })
@@ -240,6 +338,17 @@ export function createEditor(parent, { onChange, openDiagram, dark }) {
   }
   return {
     focus: () => view.focus(),
+    /** The color of the words at the caret. */
+    ink: () => inkAt(view.state.doc.toString(), view.state.selection.main.head),
+    /** Colors the selected words, or the one at the caret. */
+    setInk(ink) {
+      const { from, to } = view.state.selection.main
+      const change = inkChange(view.state.doc.toString(), from, to, ink)
+      if (!change) return
+      const { anchor, head, ...changes } = change
+      view.dispatch({ changes, selection: from === to ? { anchor: head } : { anchor, head }, userEvent: 'input' })
+      view.focus()
+    },
     /** Turns the diagram `old` into `source` (see diagramChange) and returns what to pass as `old` the next time. */
     setDiagram(old, source) {
       const changes = diagramChange(view.state.doc.toString(), old, view.state.selection.main.head, source)
@@ -251,18 +360,28 @@ export function createEditor(parent, { onChange, openDiagram, dark }) {
     },
     /** A different note: fresh undo history. */
     open(note) {
+      clearTimeout(visitTimer)
       const text = unixLines(note)
       view.setState(EditorState.create({ doc: text, extensions, selection: { anchor: text.length } }))
       view.scrollDOM.scrollTop = 0
     },
-    /** A newer version of the same note arrived from another device. */
-    refresh(note) {
-      const text = unixLines(note)
-      if (text === view.state.doc.toString()) return
-      const anchor = outsideDiagrams(text, Math.min(view.state.selection.main.head, text.length))
+    /** A newer version of the same note arrived. `undoable` lets Ctrl+Z take it back, `byClaude` also shows what changed. */
+    refresh(note, { byClaude = false, undoable = byClaude } = {}) {
+      const [old, text] = [view.state.doc.toString(), unixLines(note)]
+      if (text === old) return
+      const changes = difference(old, text)
+      const visited = { from: changes.from, to: changes.from + changes.insert.length }
       loading = true
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor }, annotations: Transaction.addToHistory.of(false) })
+      view.dispatch({
+        changes,
+        filter: false, // it's right as it is
+        annotations: Transaction.addToHistory.of(undoable),
+        effects: byClaude ? [visit.of(visited), EditorView.scrollIntoView(visited.to, { y: 'nearest', yMargin: 60 })] : [],
+      })
       loading = false
+      if (!byClaude) return
+      clearTimeout(visitTimer)
+      visitTimer = setTimeout(() => view.dispatch({ effects: visit.of(null) }), VISIT_MS)
     },
   }
 }

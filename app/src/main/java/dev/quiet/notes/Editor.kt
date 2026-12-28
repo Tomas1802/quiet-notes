@@ -1,23 +1,22 @@
 package dev.quiet.notes
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.layout.Arrangement.spacedBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,15 +25,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.staggeredgrid.LazyHorizontalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.items
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,12 +37,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,41 +56,37 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private const val HINT = "# Title\n**bold**, *italic*\n- list\n- [ ] to do"
 
-private val MARGIN = 24.dp
+val MARGIN = 24.dp
 private val TOP_MARGIN = 12.dp
-private val PICTURE_MAX_HEIGHT = 420.dp
-private val PICTURE_EDGE = 12.dp
-private val PICTURE_GAP = 8.dp
 private const val SLOW_START_MS = 12_000L
-
-private enum class Panel { None, Font, Color }
 
 @Composable
 fun Editor(store: Store, id: Long, onClose: () -> Unit, modifier: Modifier = Modifier) {
@@ -105,6 +98,8 @@ fun Editor(store: Store, id: Long, onClose: () -> Unit, modifier: Modifier = Mod
     val board = LocalBoard.current
     val field = remember { mutableStateOf(TextFieldValue(note.text, TextRange(note.text.length))) }
     val scroll = rememberScrollState()
+    val place = rememberSaveable { mutableIntStateOf(0) } // the page being read
+    var reading by rememberSaveable { mutableStateOf(note.paged && note.text.isNotBlank()) }
     var canvas by remember { mutableStateOf(false) }
 
     // Opens a diagram on the canvas, or an empty one that joins the note where the caret is.
@@ -131,28 +126,28 @@ fun Editor(store: Store, id: Long, onClose: () -> Unit, modifier: Modifier = Mod
         DiagramCanvas(board, modifier.background(paper))
         return
     }
-    Column(modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+    val top = @Composable {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Action(R.drawable.ic_arrow_back, "Back", ink, onClose)
+            Action(R.drawable.ic_arrow_back, "Back", ink, onClick = onClose)
             Spacer(Modifier.weight(1f))
-            if (!note.archived) {
-                val (icon, label) = if (note.pinned) R.drawable.ic_pin_filled to "Unpin" else R.drawable.ic_pin to "Pin"
-                Action(icon, label, ink) { store.edit(id) { copy(pinned = !pinned) } }
-            }
-            val (icon, label) = if (note.archived) R.drawable.ic_notes to "Move back to notes" else R.drawable.ic_drawer to "Archive"
-            Action(icon, label, ink) {
-                store.edit(id) { copy(archived = !archived, pinned = false) }
-                onClose()
-            }
+            val (icon, label) = if (reading) R.drawable.ic_pen to "Write" else R.drawable.ic_book to "Read by pages"
+            if (note.paged) Action(icon, label, ink) { reading = !reading }
         }
+    }
+    if (reading && note.paged) { // a sync can turn pages off
+        Reader(note, place, modifier.background(paper), top)
+        return
+    }
+    Column(modifier.fillMaxSize().background(paper).safeDrawingPadding()) {
+        top()
         Page(store, note, field, scroll, draw, Modifier.weight(1f))
-        Tools(store, note) { draw(null) }
+        Tools(store, note, field) { draw(null) }
     }
 }
 
 @Composable
-private fun Action(icon: Int, label: String, tint: Color, onClick: () -> Unit) =
-    IconButton(onClick) { Icon(painterResource(icon), label, tint = tint) }
+fun Action(icon: Int, label: String, tint: Color, enabled: Boolean = true, onClick: () -> Unit) =
+    IconButton(onClick, enabled = enabled) { Icon(painterResource(icon), label, tint = if (enabled) tint else tint.copy(alpha = 0.3f)) }
 
 @Composable
 private fun DiagramCanvas(board: DrawingBoard, modifier: Modifier) {
@@ -169,6 +164,27 @@ private fun DiagramCanvas(board: DrawingBoard, modifier: Modifier) {
             if (slow || page == null) "The canvas isn't starting. Update \"Android System WebView\" in the Play Store and try again." else "Opening the canvas…",
             Modifier.padding(MARGIN), style = NoteFonts[0].style(16f, MaterialTheme.colorScheme.onSurface),
         )
+    }
+}
+
+/**
+ * A text field copies the text as it's stored, where a selection can hold half of a hidden color marker. Compose crashes with
+ * a clipboard that isn't its own, so this mends the copy right after.
+ */
+@Composable
+private fun CleanCopies(field: TextFieldValue) {
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+    val selected = remember { mutableStateOf(field) } // after Cut, the selection is gone already
+    SideEffect { if (!field.selection.collapsed) selected.value = field }
+    DisposableEffect(clipboard) {
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val stored = selected.value.run { text.substring(selection.min, selection.max) }
+            val clean = copied(selected.value)
+            val now = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            if (now == stored && clean != stored) clipboard.setPrimaryClip(ClipData.newPlainText(null, clean))
+        }
+        clipboard.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard.removePrimaryClipChangedListener(listener) }
     }
 }
 
@@ -198,22 +214,18 @@ private fun Page(
         if (latest != field.text) field = skipHidden(field, TextFieldValue(latest, TextRange(minOf(field.selection.end, latest.length))))
     }
     LaunchedEffect(Unit) { if (note.text.isEmpty()) focus.requestFocus() }
+    CleanCopies(field)
 
     BoxWithConstraints(modifier) {
-        val style = note.look.style(18f, ink)
-        val diagrams = remember(field.text) { findDiagrams(field.text) }
-        val pictures = diagrams.map { picture(it.source) }
-        val density = LocalDensity.current
-        val sizes = pictures.map { it.fit(maxWidth - MARGIN * 2, density) }
-        // A line with its own height is a paragraph of its own, and Compose adds an empty line where paragraphs meet.
-        val room = with(density) {
-            diagrams.mapIndexed { i, d ->
-                val meetings = listOf(d.from > 0, d.to < field.text.length).count { it }
-                val height = sizes[i].height + PICTURE_EDGE * 2 + PICTURE_GAP * 2 - (style.fontSize * style.lineHeight.value * meetings).toDp()
-                height.coerceAtLeast(1.dp).toSp()
-            }
+        // Compose places the caret as if the text weren't justified, so it's justified only until someone writes in it.
+        val stretched = note.justified && !focused
+        val style = note.copy(justified = stretched).pageStyle(ink)
+        val dark = darkTheme
+        val pictures = pictures(field.text, style, maxWidth - MARGIN * 2)
+        val room = pictures.map { it.room }
+        val styled by remember(ink, accent, dark, room) {
+            derivedStateOf { markdown(field.text, ink, accent, dark, field.selection.takeIf { focused }, room) }
         }
-        val styled by remember(ink, accent, room) { derivedStateOf { markdown(field.text, ink, accent, field.selection.takeIf { focused }, room) } }
         BasicTextField(
             value = field,
             onValueChange = { change(smartEdit(field, it)) },
@@ -226,28 +238,40 @@ private fun Page(
                 if (field.text.isEmpty()) Text(HINT, style = style.copy(color = ink.copy(alpha = 0.4f)))
                 Box {
                     inner()
-                    diagrams.forEachIndexed { i, diagram ->
+                    for (picture in pictures) {
+                        val diagram = picture.diagram
                         val picked = field.selection.min <= diagram.from && field.selection.max >= diagram.to
-                        Picture(pictures[i], sizes[i], picked, { onDraw(diagram) }, Modifier.offset {
-                            IntOffset(0, layout?.placeFor(styled.offsetMapping.originalToTransformed(diagram.from), (sizes[i].height + PICTURE_EDGE * 2).roundToPx()) ?: 0)
+                        PictureInNote(picture, picked, { onDraw(diagram) }, Modifier.offset {
+                            val height = (picture.size.height + PICTURE_EDGE * 2).toPx()
+                            val place = layout?.roomFor(styled.offsetMapping.originalToTransformed(diagram.from))
+                            IntOffset(0, place?.let { (it.start + it.endInclusive - height) / 2 }?.roundToInt() ?: 0)
                         })
                     }
                 }
             },
             modifier = Modifier
                 .verticalScroll(scroll)
-                .pointerInput(Unit) {
+                .pointerInput(stretched) {
                     // Taps on a checkbox (or the margin beside it) flip it before the field can open the keyboard.
+                    // The field would put the caret on the wrong word of a justified line, so the first tap is handled here too.
                     val margin = Offset(MARGIN.toPx(), TOP_MARGIN.toPx())
                     awaitEachGesture {
                         val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                        val spot = layout?.offsetAt(down.position - margin) ?: return@awaitEachGesture
-                        val offset = styled.offsetMapping.transformedToOriginal(spot)
-                        if (toggleTask(field.text, offset) == null) return@awaitEachGesture
+                        val spot = layout?.offsetAt(down.position - margin)
+                        val box = spot?.let(styled.offsetMapping::transformedToOriginal)?.takeIf { toggleTask(field.text, it) != null }
+                        val y = down.position.y - margin.y
+                        val onDiagram = findDiagrams(field.text).any { d -> layout?.roomFor(styled.offsetMapping.originalToTransformed(d.from))?.contains(y) == true }
+                        if (box == null && (!stretched || onDiagram)) return@awaitEachGesture
                         down.consume()
                         val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
                         up.consume()
-                        toggle(offset)
+                        if (box != null) {
+                            toggle(box)
+                            return@awaitEachGesture
+                        }
+                        val caret = layout?.stretchedOffsetAt(up.position - margin)?.let(styled.offsetMapping::transformedToOriginal) ?: field.text.length
+                        field = skipHidden(field, field.copy(selection = TextRange(caret)))
+                        focus.requestFocus()
                     }
                 }
                 .padding(horizontal = MARGIN, vertical = TOP_MARGIN)
@@ -267,87 +291,57 @@ private fun Page(
 private fun TextLayoutResult.offsetAt(position: Offset): Int? =
     if (position.y !in 0f..size.height.toFloat()) null else getOffsetForPosition(position)
 
-/** Where a picture [height] tall starts, in the middle between the lines above and below the diagram at [offset]. */
-private fun TextLayoutResult.placeFor(offset: Int, height: Int): Int {
-    val end = layoutInput.text.length
-    val top = if (offset == 0) 0f else getLineBottom(getLineForOffset(minOf(offset - 1, end)))
-    val bottom = if (offset + 2 > end) size.height.toFloat() else getLineTop(getLineForOffset(offset + 2))
-    return ((top + bottom - height) / 2).roundToInt()
-}
-
-/** At its own size, or smaller if that's too wide or too tall. A picture that isn't drawn yet gets a place to appear in. */
-private fun ImageBitmap?.fit(width: Dp, density: Density): DpSize = with(density) {
-    if (this@fit == null) return DpSize(width - PICTURE_EDGE * 2, 120.dp)
-    val inside = width - PICTURE_EDGE * 2
-    val scale = minOf(1f, inside / this@fit.width.toDp(), PICTURE_MAX_HEIGHT / this@fit.height.toDp())
-    DpSize(this@fit.width.toDp() * scale, this@fit.height.toDp() * scale)
-}
-
-/** A diagram in the note, drawn over the room the text leaves for it. */
-@Composable
-private fun Picture(picture: ImageBitmap?, size: DpSize, picked: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val edge = if (picked) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, NoteShape) else Modifier
-    Box(
-        modifier.fillMaxWidth().clip(NoteShape).background(ink.copy(alpha = 0.04f)).then(edge)
-            .clickable(onClickLabel = "Edit the diagram", role = Role.Button, onClick = onClick).padding(PICTURE_EDGE),
-        Alignment.Center,
-    ) {
-        if (picture == null) Box(Modifier.size(size).semantics { contentDescription = "Diagram" })
-        else Image(picture, "Diagram", Modifier.size(size))
-    }
+/** The same for justified text, whose spaces are wider than the layout says. */
+private fun TextLayoutResult.stretchedOffsetAt(position: Offset): Int? {
+    val near = offsetAt(position) ?: return null
+    val text = layoutInput.text.text
+    val line = getLineForVerticalPosition(position.y)
+    val (start, end) = getLineStart(line) to getLineEnd(line, visibleEnd = true)
+    val lastOfParagraph = getLineEnd(line).let { it == text.length || text[it - 1] == '\n' }
+    val gaps = text.substring(start, end).count { it == ' ' }
+    if (lastOfParagraph || gaps == 0 || getParagraphDirection(start) == ResolvedTextDirection.Rtl) return near
+    val extra = (size.width - getHorizontalPosition(end - 1, true) - getBoundingBox(end - 1).width) / gaps
+    return (start until end).minBy { abs(getHorizontalPosition(it, true) + extra * text.substring(start, it).count { c -> c == ' ' } - position.x) }
 }
 
 @Composable
-private fun Tools(store: Store, note: Note, onDraw: () -> Unit) {
-    var panel by remember { mutableStateOf(Panel.None) }
-    fun toggle(target: Panel) { panel = if (panel == target) Panel.None else target }
-    val ink = MaterialTheme.colorScheme.onSurface
-    val edges = PaddingValues(horizontal = 16.dp)
-    AnimatedContent(panel, label = "panel") { shown ->
-        when (shown) {
-            Panel.None -> Spacer(Modifier.fillMaxWidth())
-            Panel.Font -> LazyHorizontalStaggeredGrid(
-                StaggeredGridCells.Fixed(2),
-                Modifier.fillMaxWidth().height(100.dp),
-                rememberLazyStaggeredGridState(FontOrder.indexOf(NoteFonts.indexOf(note.look))),
-                contentPadding = edges, horizontalItemSpacing = 4.dp, verticalArrangement = spacedBy(4.dp),
-            ) {
-                items(FontOrder) { i ->
-                    val font = NoteFonts[i]
-                    val selected = note.look === font
+private fun Tools(store: Store, note: Note, state: MutableState<TextFieldValue>, onDraw: () -> Unit) {
+    var field by state
+    var picking by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val current = remember(field) { inkAt(field.text, field.selection.end) }
+    AnimatedVisibility(picking) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Text("Select words, or tap one, then pick a color.", Modifier.padding(horizontal = 8.dp), style = NoteFonts[0].style(14f, colors.onSurface.copy(alpha = 0.75f)))
+            Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
+                for (ink in listOf(null) + Inks) {
+                    val selected = current == ink?.name
                     Box(
-                        Modifier.clip(RoundedCornerShape(16.dp)).background(ink.copy(alpha = if (selected) 0.12f else 0f))
-                            .selectable(selected, role = Role.RadioButton) { store.edit(note.id) { copy(font = i) } }
-                            .padding(horizontal = 14.dp),
-                        Alignment.CenterStart,
-                    ) { Text(font.name, style = font.style(18f, ink), maxLines = 1) }
-                }
-            }
-            Panel.Color -> LazyRow(Modifier.fillMaxWidth(), contentPadding = edges, horizontalArrangement = spacedBy(6.dp)) {
-                itemsIndexed(NoteColors) { i, color ->
-                    val selected = note.color == i
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape)
-                            .selectable(selected, role = Role.RadioButton) { store.edit(note.id) { copy(color = i) } }
-                            .semantics { contentDescription = color.name }
-                            .padding(5.dp).background(color.now, CircleShape)
-                            .border(if (selected) 2.5.dp else 1.dp, ink.copy(alpha = if (selected) 1f else 0.25f), CircleShape),
-                    )
+                        Modifier.size(48.dp).padding(2.dp).clip(RoundedCornerShape(14.dp))
+                            .background(colors.onSurface.copy(alpha = if (selected) 0.13f else 0f))
+                            .selectable(selected, role = Role.RadioButton) {
+                                colorWords(field, ink?.name)?.let {
+                                    field = it
+                                    store.edit(note.id) { copy(text = it.text) }
+                                }
+                            }
+                            .clearAndSetSemantics { contentDescription = ink?.name ?: "no color" },
+                        Alignment.Center,
+                    ) { Text("A", style = NoteFonts[0].style(21f, ink?.now ?: colors.onSurface).copy(fontWeight = FontWeight.Bold)) }
                 }
             }
         }
     }
     Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ toggle(Panel.Font) }) {
-            Text("Aa", Modifier.semantics { contentDescription = "Font" }, style = note.look.style(20f, ink))
+        IconButton({ picking = !picking }) {
+            val now = Inks.find { it.name == current }?.now
+            Column(Modifier.clearAndSetSemantics { contentDescription = "Word color" }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("A", style = NoteFonts[0].style(20f, now ?: colors.onSurface).copy(fontWeight = FontWeight.Medium, lineHeight = 1.1.em))
+                Row(Modifier.size(15.dp, 3.dp)) {
+                    for (i in listOf(0, 2, 3)) Box(Modifier.weight(1f).fillMaxHeight().background(now ?: Inks[i].now)) // red, green, blue
+                }
+            }
         }
-        IconButton({ toggle(Panel.Color) }) {
-            Box(
-                Modifier.size(24.dp).semantics { contentDescription = "Background color" }
-                    .background(note.paper, CircleShape).border(2.dp, ink, CircleShape),
-            )
-        }
-        Action(R.drawable.ic_diagram, "Add a diagram", ink, onDraw)
+        Action(R.drawable.ic_diagram, "Add a diagram", colors.onSurface, onClick = onDraw)
     }
 }

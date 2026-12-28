@@ -13,6 +13,7 @@ class SharedFormatTest {
         Note(now, now + 5, "# Title\n\"quoted\" / ñ 漢字 🌱\n- [x] done", font = 3, color = 5, pinned = true),
         Note(now + 1, now + 9, "b", archived = true),
         Note(now + 2),
+        Note(now + 3, now + 4, "{red:one} two", justified = true, paged = true),
     )
 
     @Test fun `reads what both apps write`() {

@@ -1,4 +1,5 @@
-import { withoutDiagrams } from './diagram.js'
+import { findDiagrams, withoutDiagrams } from './diagram.js'
+import { inkHtml } from './ink.js'
 
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 export const escape = (text) => text.replace(/[&<>"']/g, (c) => escapes[c])
@@ -9,7 +10,7 @@ const inline = [
   [/(?<![\w*_])([*_])(?=[^\s*_])([^*_\n]*[^\s*_])\1(?![\w*_])/g, '<i>$2</i>'],
   [/~~(?=\S)(.+?)(?<=\S)~~/g, '<s>$1</s>'],
 ]
-const styled = (text) => inline.reduce((html, [mark, tag]) => html.replace(mark, tag), escape(text))
+const styled = (text) => inline.reduce((html, [mark, tag]) => html.replace(mark, tag), inkHtml(escape(text)))
 
 function line(source) {
   const heading = source.match(/^(#{1,3}) +(\S.*)$/)
@@ -35,4 +36,13 @@ export function preview(text, chars = 600) {
     return fence || code ? `<span>${escape(source) || '&nbsp;'}</span>` : line(source)
   }).join('')
 }
+
+/** Safe HTML for the whole note, to read. `draw` turns a diagram's source into HTML. */
+export function pageHtml(text, draw) {
+  const diagrams = findDiagrams(text)
+  const words = (from, to) => (text.slice(from, to).trim() ? preview(text.slice(from, to), Infinity) : '')
+  return diagrams.map(({ from, source }, i) => words(diagrams[i - 1]?.to ?? 0, from) + draw(source)).join('')
+    + words(diagrams.at(-1)?.to ?? 0)
+}
+
 export const firstLine = (text) => preview(withoutDiagrams(text).trim().split('\n', 1)[0].replace(/^[# ]+/, '') || 'Diagram')

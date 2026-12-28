@@ -19,7 +19,12 @@ data class Note(
     val color: Int = 0,
     val pinned: Boolean = false,
     val archived: Boolean = false,
-)
+    val justified: Boolean = false,
+    /** Read page by page instead of scrolling. */
+    val paged: Boolean = false,
+) {
+    val flags get() = (if (pinned) 1 else 0) + (if (archived) 2 else 0) + (if (justified) 4 else 0) + (if (paged) 8 else 0)
+}
 
 class BadFile(cause: Throwable? = null) : IOException("Not a notes backup", cause)
 
@@ -36,12 +41,11 @@ fun merge(local: List<Note>, remote: List<Note>, now: Long): List<Note> =
         .filter { it.text.isNotBlank() || it.modified > now - KEEP_DELETED_MS }
         .sortedBy { it.id }
 
-/** One gzipped JSON row per note: [id, modified - id, pinned + 2 * archived, font, color, text]. Any unzip tool opens it. */
+/** One gzipped JSON row per note: [id, modified - id, flags, font, color, text]. Any unzip tool opens it. */
 fun encode(notes: List<Note>): ByteArray {
     val rows = JSONArray()
     for (n in notes) {
-        val flags = (if (n.pinned) 1 else 0) + (if (n.archived) 2 else 0)
-        rows.put(JSONArray().put(n.id).put(n.modified - n.id).put(flags).put(n.font).put(n.color).put(n.text))
+        rows.put(JSONArray().put(n.id).put(n.modified - n.id).put(n.flags).put(n.font).put(n.color).put(n.text))
     }
     val out = ByteArrayOutputStream()
     val gzip = object : GZIPOutputStream(out) {
@@ -70,7 +74,10 @@ fun decode(bytes: ByteArray): List<Note> {
             val row = rows.getJSONArray(i)
             val id = row.getLong(0)
             val flags = row.getInt(2)
-            Note(id, id + row.getLong(1), row.getString(5), row.getInt(3), row.getInt(4), flags and 1 != 0, flags and 2 != 0)
+            Note(
+                id, id + row.getLong(1), row.getString(5), row.getInt(3), row.getInt(4),
+                pinned = flags and 1 != 0, archived = flags and 2 != 0, justified = flags and 4 != 0, paged = flags and 8 != 0,
+            )
         }
     } catch (e: IOException) {
         throw BadFile(e)

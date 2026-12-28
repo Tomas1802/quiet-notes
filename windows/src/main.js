@@ -1,34 +1,54 @@
 import './style.css'
 import { backend } from './backend.js'
+import { createBridge, mergeTexts } from './claude.js'
+import { createClaudeView } from './claude-view.js'
 import { findDiagrams, loadCanvas, picture, unpack } from './diagram.js'
 import { createEditor } from './editor.js'
 import { icon } from './icons.js'
-import { colors, defaultFont, fontOrder, fonts, noteStyle, themes, views } from './look.js'
-import { escape, firstLine, preview } from './markdown.js'
+import { colors, defaultFont, fontOrder, fonts, inks, noteStyle, themes, views } from './look.js'
+import { escape, firstLine, pageHtml, preview } from './markdown.js'
+import { createReader } from './reader.js'
 import { startUpdater } from './updater.js'
 
 const SAVE_DELAY_MS = 800
 const CHECK_EVERY_MS = 5_000
+const GLOW_MS = 5_000 // how long a card shows that Claude changed it
+const SLOW_DRIVE_MS = 3_000
+const HOLD_MS = 450
+const HOLD_SLACK_PX = 8
 
 const $ = (id) => document.getElementById(id)
-const [board, next, page, panel, canvas, menu, driveBox] = ['board', 'next', 'page', 'panel', 'canvas', 'menu', 'drive'].map($)
+const [board, next, page, panel, canvas, options, menu, driveBox] = ['board', 'next', 'page', 'panel', 'canvas', 'options', 'menu', 'drive'].map($)
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 let notes = []
 let drive = { state: 'off', installed: true }
 let place = 'notes'
 let open = null // id of the note on the page
+let reading = false // the open note is shown as pages
+let held = null // id of the note whose options are open
+let drawing = null // the open canvas: which note and diagram it shows, and how to play or close it
+let followed = null // id of the note that opened by itself, to show Claude's work
+let left = null // id of a followed note that the person closed
+let glowing = new Map() // until when each card shows that Claude changed it
 let drawn = ''
 let drawnDrive = ''
 
-const editor = createEditor($('editor'), { onChange: (text) => edit(open, { text }), openDiagram, dark: () => currentTheme().dark })
+const editor = createEditor($('editor'), { onChange: (text) => { followed = null; edit(open, { text }) }, onCaret: paintInk, openDiagram, dark: () => currentTheme().dark })
+const reader = createReader($('reader'), {
+  onPage(at, count) {
+    $('count').textContent = `${at + 1} of ${count}`
+    $('earlier').disabled = at === 0
+    $('later').disabled = at === count - 1
+  },
+})
 
 // ---- notes ----
 
 /** A note that doesn't exist yet starts out blank. */
 function find(id) {
   return notes.find((n) => n.id === id)
-    ?? { id, modified: id, text: '', font: defaultFont, color: 0, pinned: false, archived: false }
+    ?? { id, modified: id, text: '', font: defaultFont, color: 0, pinned: false, archived: false, justified: false, paged: false }
 }
 
 function edit(id, change) {
@@ -39,6 +59,8 @@ function edit(id, change) {
   backend.put(note).catch(failed)
   syncSoon()
   if (id === open) paintPage()
+  if (id === held) { paintOptions(); render() }
+  return note.modified
 }
 
 let timer
@@ -52,6 +74,8 @@ function failed(error) {
   render()
 }
 
+let markLoaded
+const loaded = new Promise((resolve) => { markLoaded = resolve })
 async function sync(request = backend.sync()) {
   try {
     const latest = await request
@@ -60,9 +84,10 @@ async function sync(request = backend.sync()) {
     const incoming = latest.notes.map((n) => (mine.get(n.id)?.modified > n.modified ? mine.get(n.id) : n))
     const known = new Set(incoming.map((n) => n.id))
     notes = [...incoming, ...notes.filter((n) => !known.has(n.id))]
+    markLoaded()
     if (latest.drive.state === 'busy') syncSoon()
     else drive = latest.drive
-    if (open !== null) editor.refresh(find(open).text)
+    if (open !== null) { editor.refresh(find(open).text); paintPage() }
     render()
   } catch (error) {
     failed(error)
@@ -79,10 +104,11 @@ function card(note) {
     ? `<span class="text">${firstLine(note.text)}</span>${pin}<time>${date.format(note.modified)}</time>`
     : `<span class="text">${preview(note.text, settings.view === 'pages' ? 2000 : 600)}</span>${pin}`
   const [diagram] = settings.view === 'lines' ? [] : findDiagrams(note.text)
-  const drawing = diagram && picture(diagram.source, currentTheme().dark, render)
-  const image = drawing ? `<img src="${drawing}" alt="Diagram">` : ''
+  const url = diagram && picture(diagram.source, currentTheme().dark, render)
+  const image = url ? `<img src="${url}" alt="Diagram">` : ''
+  const claude = glowing.get(note.id) > Date.now()
   const tilt = ((note.id % 5) - 2) * 0.6
-  return `<button class="note${note.pinned ? ' wide' : ''}" data-id="${note.id}" style="${noteStyle(note)};--tilt:${tilt}deg">${body}${image}</button>`
+  return `<button class="note${note.pinned ? ' wide' : ''}${claude ? ' glowing' : ''}" data-id="${note.id}" title="Hold or right-click for options" style="${noteStyle(note)};--tilt:${tilt}deg">${body}${image}</button>`
 }
 
 function render() {
@@ -90,7 +116,7 @@ function render() {
   const shown = notes
     .filter((n) => n.archived === archive && n.text.trim())
     .sort((a, b) => b.pinned - a.pinned || b.modified - a.modified)
-  const empty = archive ? 'Nothing archived. Open a note and click the drawer to put it away here.'
+  const empty = archive ? 'Nothing archived. Hold a note, or right-click it, and choose Archive to put it away here.'
     : 'Nothing written yet. The blank page below is yours.'
   const html = shown.map(card).join('') || `<p class="empty">${empty}</p>`
   if (html !== drawn || board.className !== settings.view) {
@@ -136,14 +162,14 @@ async function morph(from, change, to) {
   if (target) target.style.viewTransitionName = ''
 }
 
-async function openNote(id, from) {
+async function openNote(id, from, { toWrite = false } = {}) {
   if (open !== null) return
   open = id
   await morph(from, () => {
     panel.hidden = true
     page.showModal()
     editor.open(find(id).text)
-    paintPage()
+    readAsPages(!toWrite && find(id).paged && find(id).text.trim() !== '', { restart: true })
     if (!find(id).text) editor.focus()
   }, () => page)
 }
@@ -151,6 +177,8 @@ async function openNote(id, from) {
 async function closeNote() {
   const id = open
   if (id === null) return
+  left = id === followed ? id : null
+  followed = null
   await morph(page, () => { open = null; page.close(); render() }, () => cardOf(id) ?? (next.hidden ? null : next))
   sync()
 }
@@ -167,57 +195,210 @@ function button(el, name, label, pressed) {
 function paintPage() {
   const note = find(open)
   page.style = noteStyle(note)
-  button($('pin'), note.pinned ? 'pin_filled' : 'pin', note.pinned ? 'Unpin' : 'Pin')
-  $('pin').hidden = note.archived
-  button($('archive'), note.archived ? 'notes' : 'drawer', note.archived ? 'Move back to notes' : 'Archive')
-  for (const choice of panel.querySelectorAll('[data-value]')) {
-    choice.setAttribute('aria-checked', Number(choice.dataset.value) === (note[panel.dataset.kind] ?? 0))
-  }
+  page.classList.toggle('justified', note.justified)
+  if (reading) paintReader()
 }
 
-function togglePanel(kind) {
-  const show = panel.hidden || panel.dataset.kind !== kind
-  panel.hidden = !show
-  if (!show) return
-  panel.dataset.kind = kind
-  panel.setAttribute('role', 'radiogroup')
-  panel.setAttribute('aria-label', kind === 'font' ? 'Font' : 'Background color')
-  panel.innerHTML = kind === 'font'
-    ? fontOrder.map((i) => `<button role="radio" data-value="${i}" style="${noteStyle({ font: i })}">${fonts[i].name}</button>`).join('')
-    : colors.map((c, i) => `<button role="radio" class="swatch" data-value="${i}" aria-label="${c.name}" title="${c.name}" style="${noteStyle({ color: i })}"></button>`).join('')
+const paintReader = (how) => reader.show(pageHtml(find(open).text, (source) => {
+  const url = picture(source, currentTheme().dark, () => reading && paintReader())
+  return url ? `<img src="${url}" alt="Diagram">` : ''
+}), how)
+
+/** Shows the open note as pages, or as text to write in. */
+function readAsPages(on, how) {
+  reading = on
+  panel.hidden = true
+  for (const el of page.querySelectorAll('[data-when]')) el.hidden = (el.dataset.when === 'reading') !== on
+  $('mode').hidden = !find(open).paged
+  button($('mode'), on ? 'pen' : 'book', on ? 'Write' : 'Read by pages')
   paintPage()
-  panel.querySelector('[aria-checked=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  if (on) { paintReader(how); $('reader').focus() } else editor.focus()
 }
+
+function paintInk() {
+  const ink = editor.ink()
+  $('ink').className = ink ? `ink ${ink}` : ''
+  for (const choice of panel.querySelectorAll('[data-ink]')) choice.setAttribute('aria-checked', choice.dataset.ink === (ink ?? ''))
+}
+
+// ---- a note's options ----
+
+const switches = [
+  ['pinned', 'pin', 'Pin'], ['archived', 'drawer', 'Archive'], ['justified', 'justify', 'Justify'], ['paged', 'book', 'Pages'],
+]
+
+function openOptions(id) {
+  if (options.open) return
+  held = id
+  const radio = (kind, i, look, name, label = '') =>
+    `<button role="radio" data-kind="${kind}" data-value="${i}" style="${noteStyle(look)}" ${label && `aria-label="${label}" title="${label}"`}>${name}</button>`
+  options.innerHTML = `<h2>${firstLine(find(id).text)}</h2>
+    <div class="switches">${switches.map(([key, name, label]) => `<button data-switch="${key}">${icon(name)}${label}</button>`).join('')}</div>
+    <div class="colors" role="radiogroup" aria-label="Background color">${colors.map((c, i) => radio('color', i, { color: i }, '', c.name)).join('')}</div>
+    <div class="fonts" role="radiogroup" aria-label="Font">${fontOrder.map((i) => radio('font', i, { font: i }, fonts[i].name)).join('')}</div>
+    <button class="danger" data-delete="ask">${icon('delete')}Delete</button>
+    <div class="confirm" hidden><p>Delete this note on all your devices? This can't be undone.</p>
+      <button data-delete="no">Keep it</button><button class="danger" data-delete="yes">Delete note</button></div>`
+  paintOptions()
+  options.showModal()
+}
+
+function paintOptions() {
+  const note = find(held)
+  options.style = noteStyle(note)
+  for (const el of options.querySelectorAll('[data-switch]')) el.setAttribute('aria-pressed', note[el.dataset.switch])
+  for (const el of options.querySelectorAll('[data-kind]')) el.setAttribute('aria-checked', Number(el.dataset.value) === note[el.dataset.kind])
+}
+
+/** Swaps the options for the question, or back. */
+function askToDelete(ask) {
+  for (const el of options.children) el.hidden = el.matches('h2') ? false : el.matches('.confirm') !== ask
+  options.querySelector(`[data-delete=${ask ? 'no' : 'ask'}]`).focus()
+}
+
+options.addEventListener('click', (e) => {
+  const { switch: key, kind, value, delete: answer } = e.target.closest('button')?.dataset ?? {}
+  if (kind) edit(held, { [kind]: Number(value) })
+  if (key) edit(held, { [key]: !find(held)[key], ...(key === 'archived' && { pinned: false }) })
+  if (answer === 'ask' || answer === 'no') askToDelete(answer === 'ask')
+  if (answer === 'yes') edit(held, { text: '' })
+  if (key === 'archived' || answer === 'yes') options.close() // it left the board
+})
+options.addEventListener('close', () => { held = null })
+options.addEventListener('mousedown', (e) => { if (e.target === options && outside(options, e)) options.close() })
+
+let holding // waits while a note is pressed
+let press = null
+const letGo = () => clearTimeout(holding)
+board.addEventListener('pointerdown', (e) => {
+  const note = e.target.closest('.note')
+  press = { x: e.clientX, y: e.clientY, long: false }
+  if (!note || e.button !== 0) return
+  letGo()
+  holding = setTimeout(() => { press.long = true; openOptions(Number(note.dataset.id)) }, HOLD_MS)
+})
+board.addEventListener('pointermove', (e) => {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > HOLD_SLACK_PX) letGo()
+})
+for (const end of ['pointerup', 'pointercancel', 'pointerleave']) board.addEventListener(end, letGo)
+board.addEventListener('contextmenu', (e) => { // right-click, the menu key, or Shift+F10
+  const note = e.target.closest('.note')
+  if (!note) return
+  e.preventDefault()
+  letGo()
+  openOptions(Number(note.dataset.id))
+})
 
 // ---- diagrams ----
 
-/** Opens a diagram of the note, `{ index, source }`, on a full-window canvas. Null starts a new one at the caret. */
-async function openDiagram(diagram) {
+/**
+ * Opens a diagram of the note, `{ index, source }`, on a full-window canvas. Null starts a new one at the caret.
+ * `shown` is how it looks at first, when that's an older version.
+ */
+async function openDiagram(diagram, shown = diagram?.source) {
   const id = open
   const { openCanvas } = await loadCanvas()
   if (open !== id) return // closed while Excalidraw was loading
   canvas.style = noteStyle(find(open))
-  let current = diagram
   await morph(page, () => {
     if (!page.open) return // a double click got here first
     page.close() // a dialog would cover the canvas's own menus
     canvas.hidden = false
+    drawing = { id, current: diagram }
     const back = () => {
+      drawing = null
       canvas.hidden = true
       page.showModal()
       editor.focus()
     }
     try {
-      openCanvas(canvas, diagram ? unpack(diagram.source) : [], {
+      Object.assign(drawing, openCanvas(canvas, shown ? unpack(shown) : [], {
         dark: currentTheme().dark,
-        onSave: (source) => { current = editor.setDiagram(current, source) },
+        onSave: (source) => { followed = null; drawing.current = editor.setDiagram(drawing.current, source) },
         onDone: back,
-      })
+      }))
     } catch (error) {
       console.error('damaged diagram', error)
       back()
     }
   }, () => canvas)
+}
+
+// ---- Claude ----
+
+const bridge = createBridge({
+  api: backend.claude,
+  notes: () => notes,
+  refresh: () => Promise.race([sync(), new Promise((resolve) => { setTimeout(resolve, SLOW_DRIVE_MS) })]),
+  busy: (id) => drawing !== null && drawing.id === id && drawing.busy(),
+  apply: applyClaude,
+  opened: () => open,
+  convert: async (rows, old) => (await loadCanvas()).fromSketch(rows, old),
+  memory: { load: () => JSON.parse(localStorage.claudeFiles ?? 'null'), save: (table) => { localStorage.claudeFiles = JSON.stringify(table) } },
+})
+const claude = createClaudeView({
+  box: $('claudePanel'),
+  button: $('claude'),
+  api: backend.claude,
+  bridge,
+  loaded,
+  /** Takes back only what Claude changed, and keeps what the person did since. */
+  restore({ id, before, change }) {
+    const now = find(id)
+    const text = mergeTexts(change.text, before.text, now.text)
+    if (text === null) return false
+    const look = Object.keys(change).filter((key) => key !== 'text' && now[key] === change[key]).map((key) => [key, before[key]])
+    edit(id, { ...Object.fromEntries(look), text })
+    if (id === open) editor.refresh(text, { undoable: true })
+    render()
+    return true
+  },
+})
+
+/** The first diagram of `now` that wasn't in `was`, and what stood in its place. */
+function newDiagram(was, now) {
+  const before = findDiagrams(was).map(({ source }) => source)
+  const all = findDiagrams(now)
+  const index = all.findIndex(({ source }) => !before.includes(source))
+  return index < 0 ? null : { index, source: all[index].source, before: all.length === before.length ? before[index] : undefined }
+}
+
+/** Makes a change by Claude, shows it happening, and returns the note's new version. The person's own open note never goes away for it. */
+async function applyClaude(id, change) {
+  const before = find(id)
+  const isNew = !notes.some((n) => n.id === id)
+  const free = (open === null || open === followed) && !options.open && id !== left && document.visibilityState === 'visible'
+  const follow = claude.follows() && free && !change.archived && change.text !== before.text
+  if (follow && open !== id) {
+    drawing?.done()
+    if (open !== null) await closeNote()
+    await openNote(id, cardOf(id) ?? next, { toWrite: true })
+    followed = id
+    left = null
+  }
+  glowing = new Map([...glowing, [id, Date.now() + GLOW_MS]])
+  setTimeout(render, GLOW_MS + 50)
+  const version = edit(id, change)
+  const drawn = newDiagram(before.text, change.text)
+  const what = isNew ? 'Wrote' : change.archived ? 'Archived' : drawn ? 'Drew in' : 'Changed'
+  claude.did({ id, what, text: change.text, before, change })
+  render()
+  if (open !== id) return version
+  editor.refresh(change.text, { byClaude: true })
+  if (reading) paintReader()
+  const shown = drawing?.current?.source
+  if (drawn && shown && drawn.before === shown) {
+    drawing.current = { index: drawn.index, source: drawn.source }
+    await drawing.play(drawn.source)
+    return version
+  }
+  // A canvas that the person opened only closes if its diagram is gone.
+  if (drawing && (followed === id || (shown && !findDiagrams(change.text).some((d) => d.source === shown)))) drawing.done()
+  if (drawn && !drawing && followed === id) {
+    await openDiagram(drawn, drawn.before)
+    await drawing?.play(drawn.source)
+  }
+  return version
 }
 
 // ---- look ----
@@ -235,6 +416,7 @@ function applyLook() {
   const root = document.documentElement.style
   for (const part of ['desk', 'paper', 'ink', 'soft', 'accent']) root.setProperty(`--${part}`, theme[part])
   colors.forEach((c, i) => root.setProperty(`--c${i}`, (theme.dark ? c.dark : c.light) ?? theme.paper))
+  for (const ink of inks) root.setProperty(`--${ink.name}`, theme.dark ? ink.dark : ink.light)
   root.colorScheme = theme.dark ? 'dark' : 'light'
   Promise.resolve(backend.dark(chosen ? theme.dark : null)).catch(console.error)
 
@@ -284,26 +466,27 @@ document.querySelector('nav').addEventListener('click', (e) => {
 })
 board.addEventListener('click', (e) => {
   const note = e.target.closest('.note')
-  if (note) openNote(Number(note.dataset.id), note)
+  if (note && !(e.detail && press?.long)) openNote(Number(note.dataset.id), note) // letting go after a long press is no click
 })
 next.addEventListener('click', newNote)
 $('back').addEventListener('click', closeNote)
-$('pin').addEventListener('click', () => edit(open, { pinned: !find(open).pinned }))
-$('archive').addEventListener('click', () => {
-  edit(open, { archived: !find(open).archived, pinned: false })
-  closeNote()
-})
-$('fonts').addEventListener('click', () => togglePanel('font'))
-$('colors').addEventListener('click', () => togglePanel('color'))
+$('mode').addEventListener('click', () => readAsPages(!reading))
+$('earlier').addEventListener('click', () => reader.turn(-1))
+$('later').addEventListener('click', () => reader.turn(1))
 $('draw').addEventListener('click', () => openDiagram(null))
+$('ink').addEventListener('click', () => { panel.hidden = !panel.hidden; paintInk() })
+panel.innerHTML = `<p>Select words, or click one, then pick a color.</p><div role="radiogroup" aria-label="Word color">${
+  [{ name: '' }, ...inks].map(({ name }) => `<button role="radio" data-ink="${name}" class="ink ${name}" aria-label="${name || 'no color'}" title="${name || 'no color'}">A</button>`).join('')}</div>`
 panel.addEventListener('click', (e) => {
-  const value = e.target.closest('[data-value]')?.dataset.value
-  if (value !== undefined) edit(open, { [panel.dataset.kind]: Number(value) })
+  const ink = e.target.closest('[data-ink]')?.dataset.ink
+  if (ink !== undefined) editor.setInk(ink || undefined)
 })
+// Picking a color must not take the selection away from the words.
+for (const el of [panel, $('ink')]) el.addEventListener('mousedown', (e) => e.preventDefault())
 page.addEventListener('cancel', (e) => { e.preventDefault(); closeNote() }) // Esc
-page.addEventListener('mousedown', (e) => { if (e.target === page && outside(e)) closeNote() })
-function outside({ clientX: x, clientY: y }) {
-  const box = page.getBoundingClientRect()
+page.addEventListener('mousedown', (e) => { if (e.target === page && outside(page, e)) closeNote() })
+function outside(dialog, { clientX: x, clientY: y }) {
+  const box = dialog.getBoundingClientRect()
   return x < box.left || x > box.right || y < box.top || y > box.bottom
 }
 menu.addEventListener('click', (e) => {
@@ -325,7 +508,7 @@ addEventListener('keydown', (e) => {
 addEventListener('storage', () => { applyLook(); render() }) // the two halves of the design preview share one look
 systemDark.addEventListener('change', () => { applyLook(); render() })
 addEventListener('focus', () => sync())
-setInterval(() => { if (document.visibilityState === 'visible') sync() }, CHECK_EVERY_MS)
+setInterval(() => { if (document.visibilityState === 'visible' || claude.connected()) sync() }, CHECK_EVERY_MS)
 
 applyLook()
 sync()

@@ -4,7 +4,7 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,8 +40,8 @@ private val THUMBNAIL_HEIGHT = 240.dp
 
 /** [place] moves the item within the list; [grow] turns it into the open page. */
 @Composable
-fun NoteItem(note: Note, view: Arrangement, last: Boolean, place: Modifier, grow: Modifier, onClick: () -> Unit) {
-    val open = Modifier.clickable(onClickLabel = "Open", onClick = onClick)
+fun NoteItem(note: Note, view: Arrangement, last: Boolean, place: Modifier, grow: Modifier, onHold: () -> Unit, onClick: () -> Unit) {
+    val open = Modifier.combinedClickable(onClickLabel = "Open", onLongClickLabel = "Show options", onLongClick = onHold, onClick = onClick)
     when (view) {
         Arrangement.Board -> Card(note, if (note.pinned) 16f else 15f, if (note.pinned) 8 else 11, PREVIEW_CHARS, place.then(grow), open)
         Arrangement.Pages -> Card(note, 17f, 40, PAGE_CHARS, place.then(grow), open)
@@ -66,10 +66,11 @@ private fun Modifier.showing(height: Dp) = layout { measurable, constraints ->
 }
 
 @Composable
-private fun styled(text: String): AnnotatedString {
+fun styled(text: String): AnnotatedString {
     val ink = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
-    return remember(text, ink, accent) { markdown(text, ink, accent).text }
+    val dark = darkTheme
+    return remember(text, ink, accent, dark) { markdown(text, ink, accent, dark).text }
 }
 
 @Composable
@@ -119,7 +120,7 @@ private fun Line(note: Note, modifier: Modifier, open: Modifier) {
     }
 }
 
-private fun firstLine(text: String) = withoutDiagrams(text).trim().lineSequence().first().trimStart('#', ' ').ifEmpty { "Diagram" }
+fun firstLine(text: String) = withoutDiagrams(text).trim().lineSequence().first().trimStart('#', ' ').ifEmpty { "Diagram" }
 
 @Composable
 private fun Pinned(modifier: Modifier = Modifier) =
