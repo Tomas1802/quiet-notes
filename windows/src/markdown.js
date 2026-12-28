@@ -1,3 +1,5 @@
+import { withoutDiagrams } from './diagram.js'
+
 const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 export const escape = (text) => text.replace(/[&<>"']/g, (c) => escapes[c])
 
@@ -27,10 +29,10 @@ function line(source) {
 /** Safe HTML for a card. Everything in the note is escaped before any tag is added. */
 export function preview(text, chars = 600) {
   let code = false // between ``` lines, # and > are ordinary characters
-  return text.trim().slice(0, chars).split('\n').map((source) => {
+  return withoutDiagrams(text).trim().slice(0, chars).split('\n').map((source) => {
     const fence = source.startsWith('```')
     if (fence) code = !code
     return fence || code ? `<span>${escape(source) || '&nbsp;'}</span>` : line(source)
   }).join('')
 }
-export const firstLine = (text) => preview(text.trim().split('\n', 1)[0].replace(/^[# ]+/, ''))
+export const firstLine = (text) => preview(withoutDiagrams(text).trim().split('\n', 1)[0].replace(/^[# ]+/, '') || 'Diagram')

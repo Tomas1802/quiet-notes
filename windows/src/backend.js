@@ -1,3 +1,5 @@
+import sampleDiagram from './sample-diagram.json?raw'
+
 const tauri = window.__TAURI__
 const call = (name, args) => tauri.core.invoke(name, args)
 
@@ -16,6 +18,7 @@ function sampleBackend() {
     note(9, 'Idea: walk to work on Fridays and take a different street every time.', { font: 13, color: 4 }),
     note(26, '# Lisbon in May\n- [x] Flights\n- [ ] Somewhere to stay in Graça\n- [ ] Ask Ana about the ceramics place\n- Tram 28 early, before the queues', { font: 7, color: 3 }),
     note(31, 'Things that went well this week\n- finished the long run\n- called grandpa\n- fixed the kitchen drawer', { font: 3 }),
+    note(40, '# How Notes syncs\n```excalidraw\n' + sampleDiagram.trim() + '\n```\nThe newest edit wins.'),
     note(50, '## Lentil soup\nOnion, carrot, cumin, *a lot* of lemon. Blend half.', { font: 10, color: 5 }),
     note(75, 'Return the drill to Leo', { font: 6 }),
     note(98, '# Talk outline\n1. Why small tools\n2. One file, no server\n3. Demo\n4. Questions', { font: 9, color: 1 }),

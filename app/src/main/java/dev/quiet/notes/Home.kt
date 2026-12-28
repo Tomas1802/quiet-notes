@@ -120,11 +120,11 @@ private fun Header(drive: Drive, archive: Boolean, onArchive: (Boolean) -> Unit,
         IconButton(onClick = { onSheet(Sheet.Drive) }) {
             val (icon, description) = when (drive) {
                 Drive.Off -> R.drawable.ic_cloud to "Connect Google Drive"
-                Drive.Saving -> R.drawable.ic_cloud_sync to "Saving to Drive"
-                is Drive.Saved -> R.drawable.ic_cloud_done to "Saved to Drive"
+                Drive.Saving -> R.drawable.ic_cloud_sync to "Saving"
+                is Drive.Saved -> if (drive.inDrive) R.drawable.ic_cloud_done to "Saved to Drive" else R.drawable.ic_cloud_off to "Not in Google Drive"
                 is Drive.Failed -> R.drawable.ic_cloud_off to "Not saved to Drive"
             }
-            Icon(painterResource(icon), description, tint = if (drive is Drive.Failed) MaterialTheme.colorScheme.error else soft)
+            Icon(painterResource(icon), description, tint = if (drive.needsAttention) MaterialTheme.colorScheme.error else soft)
         }
         IconButton(onClick = { onSheet(Sheet.Menu) }) { Icon(painterResource(R.drawable.ic_menu), "Views and themes", tint = soft) }
     }

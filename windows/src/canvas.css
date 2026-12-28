@@ -1,0 +1,15 @@
+/* The canvas in the app's colors. Whoever shows it sets the colors: --note, --paper, --ink, --accent and --corner. */
+#canvas { position: fixed; inset: 0; z-index: 10; background: var(--note); }
+body .excalidraw.excalidraw { --ui-font: F0, sans-serif; --color-primary: var(--accent); --color-primary-darker: var(--accent); --color-primary-darkest: var(--accent);
+  --color-primary-hover: var(--accent); --color-surface-primary-container: color-mix(in srgb, var(--accent) 22%, var(--paper)); --color-on-primary-container: var(--ink);
+  --color-slider-track: color-mix(in srgb, var(--accent) 30%, var(--paper)); --island-bg-color: var(--paper); --color-surface-lowest: var(--paper);
+  --color-surface-low: color-mix(in srgb, var(--ink) 7%, var(--paper)); --color-surface-mid: var(--color-surface-low); --color-surface-high: color-mix(in srgb, var(--ink) 14%, var(--paper));
+  --text-primary-color: var(--ink); }
+#canvas .Island { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent), 0 4px 20px #0002; }
+#canvas .default-sidebar-trigger { display: none; }
+#canvas .HintViewer { color: color-mix(in srgb, var(--ink) 65%, transparent); }
+#canvas .finish { position: absolute; z-index: 5; top: 16px; right: 16px; padding: 0 20px; height: 36px; border: 0; cursor: pointer; border-radius: var(--corner); background: var(--accent); color: var(--paper); font: 500 15px F0, sans-serif; }
+/* Where Excalidraw switches to its phone layout, whose bars are full. Above the drawing, but below the menus. */
+@media (max-width: 729px), (max-height: 499px) and (max-width: 999px) { #canvas .finish { inset: auto 16px 80px auto; z-index: 3; height: 44px; } }
+/* Web pages can't be shown inside a note. Mermaid shares this id, so only the first one goes. */
+.excalidraw [data-testid=toolbar-embeddable]:not([data-testid=toolbar-laser] ~ *) { display: none !important; }

@@ -2,6 +2,7 @@ package dev.quiet.notes
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -12,6 +13,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 
 private val HEADING = Regex("""(?m)^(#{1,3} +)\S.*$""")
@@ -40,25 +42,49 @@ private fun MatchResult.at(group: Int) = groups[group]!!.range
 
 /** The hidden heading or quote marker at the start of [line], which begins at [lineStart]. */
 private fun lineMark(text: String, lineStart: Int, line: String): String? =
-    LINE_MARK.find(line)?.value?.takeIf { CODE.findAll(text).none { lineStart in it.range } }
+    LINE_MARK.find(line)?.value?.takeIf { CODE.findAll(blankDiagrams(text)).none { lineStart in it.range } }
 
 // ponytail: the whole note is laid out again on every key; past this it shows plain Markdown to keep typing quick.
 private const val MAX_STYLED_CHARS = 15_000
+private fun isLong(text: String) = text.length - findDiagrams(text).sumOf { it.to - it.from } > MAX_STYLED_CHARS
 
-/** Styles Markdown and hides its markers. The ones around the words the [caret] touches stay, dimmed, so they can be edited. */
-fun markdown(source: String, ink: Color, accent: Color, caret: TextRange? = null): TransformedText {
-    if (source.length > MAX_STYLED_CHARS) return TransformedText(AnnotatedString(source), OffsetMapping.Identity)
+/** What a diagram shows as in the text: a blank as tall as its picture, which the editor draws on top. */
+private const val PICTURE = '\u00A0'
+
+/** [text] with every diagram as so many [PICTURE]s: the same length, but nothing in them looks like Markdown. */
+private fun blankDiagrams(text: String) = findDiagrams(text)
+    .fold(text) { rest, d -> rest.replaceRange(d.from, d.to, PICTURE.toString().repeat(d.to - d.from)) }
+
+/**
+ * Styles Markdown and hides its markers. The ones around the words the [caret] touches stay, dimmed, so they can be edited.
+ * [pictures] are the line heights that make room for each diagram.
+ */
+fun markdown(text: String, ink: Color, accent: Color, caret: TextRange? = null, pictures: List<TextUnit> = emptyList()): TransformedText {
+    val hidden = mutableListOf<IntRange>()
+    val source = blankDiagrams(text)
+    val styled = if (isLong(text)) AnnotatedString(source) else style(source, ink, accent, caret, hidden)
+    val shown = buildAnnotatedString {
+        append(styled)
+        findDiagrams(text).forEachIndexed { i, diagram ->
+            hidden += diagram.from + 1 until diagram.to
+            pictures.getOrNull(i)?.let { addStyle(ParagraphStyle(lineHeight = it), diagram.from, diagram.from + 1) }
+        }
+    }
+    return if (hidden.isEmpty()) TransformedText(shown, OffsetMapping.Identity) else TransformedText(shown.without(hidden), HiddenMarkers(text.length, hidden))
+}
+
+/** Styles [source] without changing its length, and adds the markers to hide to [hidden]. */
+private fun style(source: String, ink: Color, accent: Color, caret: TextRange?, hidden: MutableList<IntRange>): AnnotatedString {
     val tasks = TASK.findAll(source).toList()
     val bullets = BULLET.findAll(source).toList()
     val shown = StringBuilder(source)
     for (t in tasks) shown.replace(t.at(1).first, t.at(1).last + 1, if (t.groupValues[2] == " ") UNCHECKED else CHECKED)
     for (b in bullets) shown.setCharAt(b.at(1).first, '•')
 
-    val hidden = mutableListOf<IntRange>()
     val code = CODE.findAll(source).map { it.range }.toList()
     fun outsideCode(match: MatchResult) = code.none { match.range.first in it }
     val faded = ink.copy(alpha = 0.6f)
-    val styled = buildAnnotatedString {
+    return buildAnnotatedString {
         append(shown.toString())
         fun style(range: IntRange, style: SpanStyle) = addStyle(style, range.first, range.last + 1)
 
@@ -88,7 +114,6 @@ fun markdown(source: String, ink: Color, accent: Color, caret: TextRange? = null
             }
         }
     }
-    return TransformedText(styled.without(hidden), HiddenMarkers(source.length, hidden))
 }
 
 /** Where each character went. A spot next to a hidden marker counts as just after it, inside the words it styles. */
@@ -111,9 +136,9 @@ private fun AnnotatedString.without(ranges: List<IntRange>) = buildAnnotatedStri
 
 /**
  * Enter continues a list, Enter on an empty item ends it, Enter before a heading makes room above it,
- * and Backspace right after a marker removes the marker.
+ * and Backspace right after a marker removes the marker. Diagrams stay whole.
  */
-fun smartEdit(old: TextFieldValue, new: TextFieldValue): TextFieldValue = skipHidden(old, editLine(old, new))
+fun smartEdit(old: TextFieldValue, new: TextFieldValue): TextFieldValue = skipHidden(old, editLine(old, guardDiagrams(old, new)))
 
 private fun editLine(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val caret = old.selection.start
@@ -139,10 +164,12 @@ private fun editLine(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     }
 }
 
-/** Keeps the caret out of a hidden heading or quote marker, where typing would break the heading. */
-fun skipHidden(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+/** Keeps the caret off diagrams, and out of a hidden heading or quote marker, where typing would break the heading. */
+fun skipHidden(old: TextFieldValue, new: TextFieldValue): TextFieldValue = skipMarker(old, skipDiagrams(old, new))
+
+private fun skipMarker(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val caret = new.selection.start
-    if (!new.selection.collapsed || new.text.length > MAX_STYLED_CHARS) return new
+    if (!new.selection.collapsed || isLong(new.text)) return new
     val lineStart = new.text.lastIndexOf('\n', caret - 1) + 1
     val mark = lineMark(new.text, lineStart, new.text.substring(lineStart).substringBefore('\n')) ?: return new
     val textStart = lineStart + mark.length

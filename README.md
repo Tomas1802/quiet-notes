@@ -8,6 +8,8 @@
 ## Features
 
 - **Markdown as you type:** headings, bold, lists and checkboxes take shape in place, and the markers get out of the way.
+- **Diagrams inside notes**, drawn with [Excalidraw](https://excalidraw.com): boxes, arrows that stay attached, text, and import from
+  Mermaid. On Windows you can export them as PNG or SVG.
 - **A font and a color for each note:** 14 fonts and 7 paper colors.
 - **Four ways to look at your notes:** board, pages, lines or a pile.
 - **11 themes**, light and dark, or follow the system.
@@ -16,6 +18,8 @@
 - **No account, server or tracking.** Neither app signs in to anything; they read and write one file that you choose.
 
 ![A note open in the Windows app, with the font picker](docs/screenshots/editor.png)
+
+![A note with a diagram in the Windows app](docs/screenshots/diagram.png)
 
 <p>
   <img src="docs/screenshots/phone-light.png" width="240" alt="The Android app in the board view" />
@@ -48,21 +52,25 @@ When a note was changed in both places, the newest edit wins.
 `[created, changed - created, pinned + 2 * archived, font, color, "text"]`
 
 Times are in milliseconds. A row with empty text is a deleted note, kept for 90 days so other devices hear about it.
+A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`.
 
 ## Development
 
 The Android app is Kotlin and Jetpack Compose. The Windows app, in `windows/`, is Rust ([Tauri](https://tauri.app)) with plain
 JavaScript and CodeMirror. Both apps test that they can read a file written by the other (`shared/`).
 
-```sh
-./gradlew testDebugUnitTest installDebug        # Android
+The diagram canvas is one web page that both apps share, so the Android build needs Node and `npm install` in `windows/` too.
 
+```sh
 cd windows
 npm install
 npm run tauri dev                               # run
 npm run dev                                     # design preview at localhost:5183/preview.html
 npm test
 cargo test --manifest-path src-tauri/Cargo.toml
+
+cd ..
+./gradlew testDebugUnitTest installDebug        # Android
 ```
 
 ## Releasing
@@ -76,4 +84,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## License
 
 [MIT](LICENSE) for the code. The fonts are under the [SIL Open Font License](app/src/main/assets/FONT_LICENSES.txt), and most icons are
-[Material Symbols](https://fonts.google.com/icons) (Apache 2.0).
+[Material Symbols](https://fonts.google.com/icons) (Apache 2.0). [Excalidraw](https://github.com/excalidraw/excalidraw) is MIT.

@@ -1,9 +1,10 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
-import { EditorState, Transaction } from '@codemirror/state'
+import { EditorState, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { diagramChange, findDiagrams, outsideDiagrams, picture } from './diagram.js'
 
 const HINT = '# Title\n**bold**, *italic*\n- list\n- [ ] to do'
 const LIST = /^([ \t]*)([-*+])(?: \[([ xX])\])? /
@@ -97,6 +98,53 @@ const live = ViewPlugin.fromClass(class {
   },
 })
 
+// ---- diagrams ----
+
+class Diagram extends WidgetType {
+  constructor(source, look) { super(); Object.assign(this, { source, look }) }
+  eq(other) { return other.source === this.source }
+  toDOM(view) {
+    const el = document.createElement('button')
+    const image = document.createElement('img')
+    el.className = 'diagram'
+    el.title = 'Edit the diagram'
+    image.alt = 'Diagram'
+    const show = (url) => { image.src = url }
+    image.onload = () => view.requestMeasure()
+    const url = picture(this.source, this.look.dark(), show)
+    if (url) show(url)
+    el.append(image)
+    el.onclick = () => this.look.openDiagram(view.posAtDOM(el))
+    return el
+  }
+}
+
+/** Shows each diagram's block as its picture. */
+const diagramBlocks = (look) => {
+  const build = (state) => Decoration.set(findDiagrams(state.doc.toString())
+    .map(({ from, to, source }) => Decoration.replace({ widget: new Diagram(source, look), block: true }).range(from, to)))
+  return StateField.define({
+    create: build,
+    update: (blocks, tr) => (tr.docChanged ? build(tr.state) : blocks),
+    provide: (field) => [
+      EditorView.decorations.from(field),
+      EditorView.atomicRanges.of((view) => view.state.field(field)),
+    ],
+  })
+}
+
+/** Typing right beside a diagram starts a line of its own instead of breaking the block. */
+const guardDiagrams = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged) return tr
+  const breaks = findDiagrams(tr.startState.doc.toString()).flatMap(({ from, to }) => {
+    const [start, end] = [tr.changes.mapPos(from, 1), tr.changes.mapPos(to, -1)]
+    if (end - start !== to - from) return [] // edited or deleted on purpose
+    return [start > 0 && tr.newDoc.sliceString(start - 1, start) !== '\n' && start,
+      end < tr.newDoc.length && tr.newDoc.sliceString(end, end + 1) !== '\n' && end].filter((at) => at !== false)
+  })
+  return breaks.length ? [tr, { changes: breaks.map((from) => ({ from, insert: '\n' })), sequential: true }] : tr
+})
+
 /** Keeps the caret out of a hidden heading or quote marker, where typing would break the heading. */
 const skipHidden = EditorState.transactionFilter.of((tr) => {
   const { main } = tr.newSelection
@@ -117,6 +165,13 @@ const beforeText = (change) => ({ state, dispatch }) => {
   return Boolean(spec)
 }
 const stepOut = beforeText((line) => line.from > 0 && { selection: { anchor: line.from - 1 } })
+/** Backspace below a diagram selects it, and a second one deletes it. */
+function selectDiagram({ state, dispatch }) {
+  const { main } = state.selection
+  const above = main.empty && findDiagrams(state.doc.toString()).find(({ to }) => to === main.head || to + 1 === main.head)
+  if (above) dispatch(state.update({ selection: { anchor: above.from, head: above.to } }))
+  return Boolean(above)
+}
 const lineAbove = beforeText((line) => ({ changes: { from: line.from, insert: '\n' }, userEvent: 'input' }))
 
 /** Enter on an empty quote line ends the quote, as it does for lists. */
@@ -144,8 +199,11 @@ const highlight = HighlightStyle.define([
 /** The editor only knows \n; a note pasted with Windows line ends must not look different forever. */
 const unixLines = (text) => text.replace(/\r\n?/g, '\n')
 
-/** A Markdown editor that styles as you type. `onChange` hears only the person's own edits. */
-export function createEditor(parent, onChange) {
+/**
+ * A Markdown editor that styles as you type. `onChange` hears only the person's own edits,
+ * `openDiagram` which diagram was clicked, and `dark` tells how to draw them.
+ */
+export function createEditor(parent, { onChange, openDiagram, dark }) {
   let loading = false
   const hint = document.createElement('span')
   hint.className = 'hint'
@@ -155,6 +213,7 @@ export function createEditor(parent, onChange) {
     keymap.of([
       { key: 'ArrowLeft', run: stepOut },
       { key: 'Mod-ArrowLeft', run: stepOut },
+      { key: 'Backspace', run: selectDiagram },
       { key: 'Enter', run: lineAbove },
       { key: 'Enter', run: endQuote },
       { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
@@ -163,6 +222,8 @@ export function createEditor(parent, onChange) {
     markdown({ base: markdownLanguage, addKeymap: false }), // it would outrank the keys above
     syntaxHighlighting(highlight),
     live,
+    diagramBlocks({ dark, openDiagram: (at) => openDiagram(diagramAt(at)) }),
+    guardDiagrams,
     skipHidden,
     placeholder(hint),
     EditorView.lineWrapping,
@@ -172,8 +233,22 @@ export function createEditor(parent, onChange) {
     }),
   ]
   const view = new EditorView({ parent })
+  const diagramAt = (at) => {
+    const all = findDiagrams(view.state.doc.toString())
+    const index = all.findIndex((d) => d.from <= at && at <= d.to)
+    return index < 0 ? null : { index, source: all[index].source }
+  }
   return {
     focus: () => view.focus(),
+    /** Turns the diagram `old` into `source` (see diagramChange) and returns what to pass as `old` the next time. */
+    setDiagram(old, source) {
+      const changes = diagramChange(view.state.doc.toString(), old, view.state.selection.main.head, source)
+      if (!changes) return old
+      // Below a new diagram, where the person goes on writing or adds the next one.
+      const selection = changes.from === changes.to ? { anchor: changes.from + changes.insert.trimEnd().length + 1 } : undefined
+      view.dispatch({ changes, selection })
+      return source ? diagramAt(changes.from + 1) : null
+    },
     /** A different note: fresh undo history. */
     open(note) {
       const text = unixLines(note)
@@ -184,7 +259,7 @@ export function createEditor(parent, onChange) {
     refresh(note) {
       const text = unixLines(note)
       if (text === view.state.doc.toString()) return
-      const anchor = Math.min(view.state.selection.main.head, text.length)
+      const anchor = outsideDiagrams(text, Math.min(view.state.selection.main.head, text.length))
       loading = true
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor }, annotations: Transaction.addToHistory.of(false) })
       loading = false

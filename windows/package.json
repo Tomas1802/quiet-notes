@@ -1,7 +1,7 @@
 {
   "name": "quiet-notes",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,7 +19,10 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
+    "@excalidraw/excalidraw": "^0.18.1",
     "@lezer/highlight": "^1.2.5",
-    "codemirror": "^6.0.2"
+    "codemirror": "^6.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
   }
 }

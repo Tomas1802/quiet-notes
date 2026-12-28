@@ -90,9 +90,10 @@ fun MenuSheet(drive: Drive, settings: Settings, onDrive: () -> Unit, onDismiss: 
         val state = when (drive) {
             Drive.Off -> "Not connected"
             is Drive.Failed -> "Needs attention"
-            else -> "Connected"
+            is Drive.Saved -> if (drive.inDrive) "Connected" else "Not in Drive"
+            Drive.Saving -> "Saving…"
         }
-        Text(state, style = NoteFonts[0].style(14f, if (drive is Drive.Failed) colors.error else colors.onSurfaceVariant))
+        Text(state, style = NoteFonts[0].style(14f, if (drive.needsAttention) colors.error else colors.onSurfaceVariant))
     }
 }
 
@@ -149,12 +150,17 @@ fun DriveSheet(store: Store, onDismiss: () -> Unit) = Drawer(onDismiss) {
         when (state) {
             Drive.Off -> "Keep all your notes in one small compressed file. Your phone will ask where to put it: choose Drive, then Save."
             Drive.Saving -> "Saving…"
-            is Drive.Saved -> "Every change saves by itself. Last saved at ${DateFormat.getTimeFormat(context).format(Date(state.at))}."
+            is Drive.Saved -> {
+                val time = DateFormat.getTimeFormat(context).format(Date(state.at))
+                if (state.inDrive) "Every change saves by itself to your file in Google Drive. Last saved at $time."
+                else "Your notes file isn't in Google Drive but somewhere else, probably on this phone, so your other devices can't see it. " +
+                    "To move to Drive, create a new file there. All your notes go along."
+            }
             is Drive.Failed -> state.why
         },
         style = body,
     )
-    if (state is Drive.Off || state is Drive.Failed) {
+    if (state is Drive.Off || state.needsAttention) {
         Button({ create.launch("notes.json.gz") }, Modifier.fillMaxWidth()) { Text("Create a new file") }
         TextButton({ open.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Use a file I already have") }
         Text(

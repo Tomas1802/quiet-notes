@@ -1,5 +1,6 @@
 import './style.css'
 import { backend } from './backend.js'
+import { findDiagrams, loadCanvas, picture, unpack } from './diagram.js'
 import { createEditor } from './editor.js'
 import { icon } from './icons.js'
 import { colors, defaultFont, fontOrder, fonts, noteStyle, themes, views } from './look.js'
@@ -10,7 +11,7 @@ const SAVE_DELAY_MS = 800
 const CHECK_EVERY_MS = 5_000
 
 const $ = (id) => document.getElementById(id)
-const [board, next, page, panel, menu, driveBox] = ['board', 'next', 'page', 'panel', 'menu', 'drive'].map($)
+const [board, next, page, panel, canvas, menu, driveBox] = ['board', 'next', 'page', 'panel', 'canvas', 'menu', 'drive'].map($)
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 let notes = []
@@ -20,7 +21,7 @@ let open = null // id of the note on the page
 let drawn = ''
 let drawnDrive = ''
 
-const editor = createEditor($('editor'), (text) => edit(open, { text }))
+const editor = createEditor($('editor'), { onChange: (text) => edit(open, { text }), openDiagram, dark: () => currentTheme().dark })
 
 // ---- notes ----
 
@@ -77,8 +78,11 @@ function card(note) {
   const body = settings.view === 'lines'
     ? `<span class="text">${firstLine(note.text)}</span>${pin}<time>${date.format(note.modified)}</time>`
     : `<span class="text">${preview(note.text, settings.view === 'pages' ? 2000 : 600)}</span>${pin}`
+  const [diagram] = settings.view === 'lines' ? [] : findDiagrams(note.text)
+  const drawing = diagram && picture(diagram.source, currentTheme().dark, render)
+  const image = drawing ? `<img src="${drawing}" alt="Diagram">` : ''
   const tilt = ((note.id % 5) - 2) * 0.6
-  return `<button class="note${note.pinned ? ' wide' : ''}" data-id="${note.id}" style="${noteStyle(note)};--tilt:${tilt}deg">${body}</button>`
+  return `<button class="note${note.pinned ? ' wide' : ''}" data-id="${note.id}" style="${noteStyle(note)};--tilt:${tilt}deg">${body}${image}</button>`
 }
 
 function render() {
@@ -95,6 +99,7 @@ function render() {
     board.innerHTML = drawn = html
     if (focused) cardOf(focused)?.focus()
     pack()
+    for (const image of board.querySelectorAll('img')) image.onload = pack
   }
   next.hidden = archive
   next.style = noteStyle({ font: defaultFont, color: 0 })
@@ -184,6 +189,37 @@ function togglePanel(kind) {
   panel.querySelector('[aria-checked=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
 }
 
+// ---- diagrams ----
+
+/** Opens a diagram of the note, `{ index, source }`, on a full-window canvas. Null starts a new one at the caret. */
+async function openDiagram(diagram) {
+  const id = open
+  const { openCanvas } = await loadCanvas()
+  if (open !== id) return // closed while Excalidraw was loading
+  canvas.style = noteStyle(find(open))
+  let current = diagram
+  await morph(page, () => {
+    if (!page.open) return // a double click got here first
+    page.close() // a dialog would cover the canvas's own menus
+    canvas.hidden = false
+    const back = () => {
+      canvas.hidden = true
+      page.showModal()
+      editor.focus()
+    }
+    try {
+      openCanvas(canvas, diagram ? unpack(diagram.source) : [], {
+        dark: currentTheme().dark,
+        onSave: (source) => { current = editor.setDiagram(current, source) },
+        onDone: back,
+      })
+    } catch (error) {
+      console.error('damaged diagram', error)
+      back()
+    }
+  }, () => canvas)
+}
+
 // ---- look ----
 
 const settings = {
@@ -191,9 +227,11 @@ const settings = {
   get view() { return views.some((v) => v.id === localStorage.view) ? localStorage.view : 'board' },
 }
 
+const currentTheme = () => settings.theme ?? themes.find((t) => t.dark === systemDark.matches)
+
 function applyLook() {
   const chosen = settings.theme
-  const theme = chosen ?? themes.find((t) => t.dark === systemDark.matches)
+  const theme = currentTheme()
   const root = document.documentElement.style
   for (const part of ['desk', 'paper', 'ink', 'soft', 'accent']) root.setProperty(`--${part}`, theme[part])
   colors.forEach((c, i) => root.setProperty(`--c${i}`, (theme.dark ? c.dark : c.light) ?? theme.paper))
@@ -257,6 +295,7 @@ $('archive').addEventListener('click', () => {
 })
 $('fonts').addEventListener('click', () => togglePanel('font'))
 $('colors').addEventListener('click', () => togglePanel('color'))
+$('draw').addEventListener('click', () => openDiagram(null))
 panel.addEventListener('click', (e) => {
   const value = e.target.closest('[data-value]')?.dataset.value
   if (value !== undefined) edit(open, { [panel.dataset.kind]: Number(value) })
@@ -284,7 +323,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote() }
 })
 addEventListener('storage', () => { applyLook(); render() }) // the two halves of the design preview share one look
-systemDark.addEventListener('change', applyLook)
+systemDark.addEventListener('change', () => { applyLook(); render() })
 addEventListener('focus', () => sync())
 setInterval(() => { if (document.visibilityState === 'visible') sync() }, CHECK_EVERY_MS)
 

@@ -1,11 +1,13 @@
 package dev.quiet.notes
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +36,7 @@ private const val PREVIEW_CHARS = 600
 private const val PAGE_CHARS = 2_000
 private val SHEET_HEIGHT = 168.dp
 private val SHEET_SHOWING = 82.dp
+private val THUMBNAIL_HEIGHT = 240.dp
 
 /** [place] moves the item within the list; [grow] turns it into the open page. */
 @Composable
@@ -71,16 +74,28 @@ private fun styled(text: String): AnnotatedString {
 
 @Composable
 private fun Card(note: Note, size: Float, lines: Int, chars: Int, modifier: Modifier, open: Modifier) {
+    val words = remember(note.text) { withoutDiagrams(note.text).trim() }
+    val diagram = remember(note.text) { findDiagrams(note.text).firstOrNull() }
     Box(modifier.fillMaxWidth().clip(NoteShape).background(note.paper).then(open)) {
-        Text(
-            styled(note.text.trim().take(chars)),
-            style = note.look.style(size, MaterialTheme.colorScheme.onSurface),
-            maxLines = lines,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 16.dp, end = if (note.pinned) 40.dp else 16.dp),
-        )
+        Column(Modifier.padding(start = 16.dp, top = 14.dp, bottom = 16.dp, end = 16.dp), spacedBy(10.dp)) {
+            if (words.isNotEmpty()) Text(
+                styled(words.take(chars)),
+                style = note.look.style(size, MaterialTheme.colorScheme.onSurface),
+                maxLines = lines,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = if (note.pinned) 24.dp else 0.dp),
+            )
+            if (diagram != null) Thumbnail(diagram)
+        }
         if (note.pinned) Pinned(Modifier.align(Alignment.TopEnd).padding(14.dp))
     }
+}
+
+@Composable
+private fun Thumbnail(diagram: Diagram) {
+    val picture = picture(diagram.source)
+    val size = Modifier.fillMaxWidth().heightIn(max = THUMBNAIL_HEIGHT)
+    if (picture == null) Box(size.height(THUMBNAIL_HEIGHT / 2)) else Image(picture, "Diagram", size)
 }
 
 @Composable
@@ -95,7 +110,7 @@ private fun Line(note: Note, modifier: Modifier, open: Modifier) {
         spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Text(
-            styled(note.text.trim().lineSequence().first().trimStart('#', ' ').take(PREVIEW_CHARS)),
+            styled(remember(note.text) { firstLine(note.text) }.take(PREVIEW_CHARS)),
             Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = note.look.style(17f, MaterialTheme.colorScheme.onSurface),
         )
@@ -103,6 +118,8 @@ private fun Line(note: Note, modifier: Modifier, open: Modifier) {
         Text(date, style = NoteFonts[0].style(13f, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)))
     }
 }
+
+private fun firstLine(text: String) = withoutDiagrams(text).trim().lineSequence().first().trimStart('#', ' ').ifEmpty { "Diagram" }
 
 @Composable
 private fun Pinned(modifier: Modifier = Modifier) =

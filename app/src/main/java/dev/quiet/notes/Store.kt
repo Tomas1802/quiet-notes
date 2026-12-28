@@ -30,9 +30,15 @@ private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.F
 sealed interface Drive {
     data object Off : Drive
     data object Saving : Drive
-    data class Saved(val at: Long) : Drive
+    /** [inDrive] is false when the chosen file is somewhere else, such as the phone's own storage. */
+    data class Saved(val at: Long, val inDrive: Boolean) : Drive
     data class Failed(val why: String) : Drive
+
+    val needsAttention get() = this is Failed || this is Saved && !inDrive
 }
+
+/** Google Drive hands out its files under this name, plus ".legacy" on some phones. */
+fun isInDrive(authority: String?) = authority.orEmpty().startsWith("com.google.android.apps.docs.storage")
 
 /**
  * Holds every note. Edits are saved on the phone almost at once, then to the connected Drive file.
@@ -139,7 +145,7 @@ class Store(private val context: Context) {
             }
             if (merged != remote) withContext(Dispatchers.IO) { write(target, encode(merged)) }
             if (uri == target) fresh = false
-            Drive.Saved(System.currentTimeMillis())
+            Drive.Saved(System.currentTimeMillis(), isInDrive(target.authority))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) { // Document providers throw nearly anything across the process boundary.
@@ -147,8 +153,8 @@ class Store(private val context: Context) {
             Drive.Failed(
                 when (e) {
                     is BadFile -> "That file isn't a notes backup, or it's damaged, so it was left untouched. Your notes are safe on this phone. Create a new file or choose another."
-                    is SecurityException -> "Access to the Drive file was removed. Choose it again."
-                    else -> "Couldn't reach Drive. Your notes are safe on this phone and will be saved there next time."
+                    is SecurityException -> "Access to the notes file was removed. Choose it again."
+                    else -> "Couldn't reach the notes file. Your notes are safe on this phone and will be saved there next time."
                 }
             )
         }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,11 +30,12 @@ import androidx.compose.ui.layout.ContentScale
 class MainActivity : ComponentActivity() {
     private val store by lazy { (application as App).store }
     private val settings by lazy { (application as App).settings }
+    private val board by lazy { DrawingBoard(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { Look(settings.theme) { Notes(store, settings) } }
+        setContent { CompositionLocalProvider(LocalBoard provides board) { Look(settings.theme) { Notes(store, settings) } } }
     }
 
     override fun onStart() {
@@ -44,6 +46,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         store.flush()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        board.close()
+        super.onDestroy()
     }
 }
 

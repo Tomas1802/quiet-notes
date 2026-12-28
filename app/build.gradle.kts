@@ -1,7 +1,30 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+/** Builds the diagram canvas, a web page both apps share, into the assets. Needs `npm install` in windows/ once. */
+abstract class BuildCanvas @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val folder: DirectoryProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun build() {
+        exec.exec {
+            workingDir = folder.get().asFile
+            commandLine("node", "node_modules/vite/bin/vite.js", "build", "--mode", "android", "--logLevel", "error", "--emptyOutDir", "--outDir", assets.dir("canvas").get())
+        }
+    }
+}
+val buildCanvas = tasks.register<BuildCanvas>("buildCanvas") {
+    val windows = rootProject.layout.projectDirectory.dir("windows")
+    folder = windows
+    sources.from(windows.dir("src"), windows.files("canvas.html", "vite.config.js", "package-lock.json"))
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(buildCanvas, BuildCanvas::assets) }
 
 android {
     namespace = "dev.quiet.notes"
@@ -11,8 +34,8 @@ android {
         applicationId = "dev.quiet.notes"
         minSdk = 26 // variable fonts
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
     buildTypes {
         // ponytail: signed with the debug key of the PC that builds it. Changing it means reinstalling; do that before any app store.

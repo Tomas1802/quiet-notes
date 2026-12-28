@@ -79,6 +79,8 @@ val FontOrder = listOf(0, 6, 7, 8, 9, 2, 11, 1, 10, 3, 4, 13, 5, 12)
 
 private val LocalTheme = staticCompositionLocalOf { DefaultLight }
 
+val darkTheme @Composable get() = LocalTheme.current.dark
+
 /** Without its own colors, it takes the theme's paper. */
 class NoteColor(val name: String, val light: Color? = null, val dark: Color? = null) {
     val now @Composable get() = LocalTheme.current.let { (if (it.dark) dark else light) ?: it.paper }

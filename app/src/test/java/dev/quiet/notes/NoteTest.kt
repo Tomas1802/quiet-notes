@@ -3,6 +3,7 @@ package dev.quiet.notes
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,5 +64,15 @@ class NoteTest {
         val emptied = Note(now, now + 10, "")
         assertEquals("", merge(listOf(Note(now, text = "text")), listOf(emptied), now).single().text)
         assertEquals(emptyList<Note>(), merge(listOf(emptied), emptyList(), now + 91 * day))
+    }
+
+    @Test fun `only files in Google Drive count as saved to Drive`() {
+        assertTrue(isInDrive("com.google.android.apps.docs.storage"))
+        assertTrue(isInDrive("com.google.android.apps.docs.storage.legacy"))
+        for (elsewhere in listOf("com.android.externalstorage.documents", "com.android.providers.downloads.documents", null)) {
+            assertFalse(isInDrive(elsewhere))
+        }
+        assertTrue(Drive.Saved(0, inDrive = false).needsAttention)
+        assertFalse(Drive.Saved(0, inDrive = true).needsAttention)
     }
 }
