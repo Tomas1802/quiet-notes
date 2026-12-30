@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod claude;
+#[cfg(test)]
+mod fake_drive;
+mod google;
 mod notes;
 mod store;
 
@@ -8,15 +11,22 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use claude::{Claude, Files, Scan};
+use google::Servers;
 use notes::Note;
-use store::{drive_folder, Snapshot, Store, FILE_NAME};
+use store::{Snapshot, Store};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use windows::core::{w, HSTRING};
+use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
-/// Async commands run off the window's thread, so a slow Drive never freezes the app.
+/// Runs away from the window's thread, so a slow Drive never freezes the app.
+async fn aside<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&app.state::<Store>())).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-async fn sync(store: State<'_, Store>) -> Result<Snapshot, String> {
-    Ok(store.sync())
+async fn sync(app: AppHandle) -> Result<Snapshot, String> {
+    aside(app, Store::sync).await
 }
 
 #[tauri::command]
@@ -24,29 +34,29 @@ fn put(store: State<'_, Store>, note: Note) {
     store.put(note);
 }
 
-/// `how` is "found" (the file already in Drive), "create" or "open".
+/// Signs in to Google in the person's own browser, and comes back once that's done.
 #[tauri::command]
-async fn connect(app: AppHandle, store: State<'_, Store>, how: String) -> Result<Snapshot, String> {
-    let folder = drive_folder();
-    let mut dialog = app.dialog().file().set_file_name(FILE_NAME);
-    if let Some(folder) = &folder {
-        dialog = dialog.set_directory(folder);
+async fn connect(app: AppHandle) -> Result<Snapshot, String> {
+    let now = aside(app.clone(), |store| store.sign_in(browse).map(|_| store.sync())).await??;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
     }
-    let picked: Option<PathBuf> = match how.as_str() {
-        "found" => folder.map(|f| f.join(FILE_NAME)).filter(|f| f.exists()),
-        "create" => dialog.add_filter("Notes", &["gz"]).blocking_save_file().and_then(|p| p.into_path().ok()),
-        _ => dialog.add_filter("Notes", &["gz"]).blocking_pick_file().and_then(|p| p.into_path().ok()),
-    };
-    if let Some(path) = picked {
-        store.connect(&path)?;
-    }
-    Ok(store.sync())
+    Ok(now)
+}
+
+fn browse(page: &str) {
+    // SAFETY: plain strings, and Windows keeps nothing.
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(page), None, None, SW_SHOWNORMAL) };
 }
 
 #[tauri::command]
-async fn disconnect(store: State<'_, Store>) -> Result<Snapshot, String> {
-    store.disconnect();
-    Ok(store.sync())
+async fn disconnect(app: AppHandle) -> Result<Snapshot, String> {
+    aside(app, |store| {
+        store.google.sign_out();
+        store.sync()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -103,7 +113,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let folder = app.path().app_data_dir()?;
-            app.manage(Store::open(folder.clone())?);
+            app.manage(Store::open(folder.clone(), Servers::default())?);
             app.manage(Claude::open(&folder));
             Ok(())
         })
@@ -115,7 +125,7 @@ fn main() {
                 }
                 let _ = window.hide(); // Drive may be slow; everything is already safe on this PC
                 window.state::<Claude>().sleep();
-                store.sync();
+                store.finish();
             }
         })
         .invoke_handler(tauri::generate_handler![

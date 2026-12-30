@@ -56,7 +56,8 @@ function sampleBackend() {
     note(20, STORY, { font: 1, color: 3, justified: true, paged: true }),
     note(400, '# Old recipe\nLentils, cumin, lemon', { font: 1, color: 5, archived: true }),
   ]
-  let drive = { state: 'saved', at: Date.now(), path: 'G:\\My Drive\\notes.json.gz' }
+  const signedIn = { state: 'saved', email: 'ana@example.com' }
+  let drive = signedIn
   const snapshot = async () => ({ notes: [...notes], drive: drive.state === 'saved' ? { ...drive, at: Date.now() } : drive })
   return {
     sync: snapshot,
@@ -64,8 +65,12 @@ function sampleBackend() {
       const at = notes.findIndex((n) => n.id === changed.id)
       notes.splice(at < 0 ? notes.length : at, 1, changed)
     },
-    connect: () => { drive = { state: 'saved', path: 'G:\\My Drive\\notes.json.gz' }; return snapshot() },
-    disconnect: () => { drive = { state: 'off', installed: true, found: 'G:\\My Drive\\notes.json.gz' }; return snapshot() },
+    connect: async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 2500) }) // the time in the browser
+      drive = signedIn
+      return snapshot()
+    },
+    disconnect: () => { drive = { state: 'off' }; return snapshot() },
     dark: () => {},
     claude: previewClaude(),
   }
@@ -74,7 +79,7 @@ function sampleBackend() {
 export const backend = tauri ? {
   sync: () => call('sync'),
   put: (note) => call('put', { note }),
-  connect: (how) => call('connect', { how }),
+  connect: () => call('connect'),
   disconnect: () => call('disconnect'),
   /** Match the window's title bar to the theme; null follows Windows. */
   dark: (dark) => tauri.window.getCurrentWindow().setTheme(dark === null ? null : dark ? 'dark' : 'light'),

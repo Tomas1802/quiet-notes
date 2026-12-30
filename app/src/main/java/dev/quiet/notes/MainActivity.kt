@@ -26,6 +26,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val CHECK_EVERY_MS = 5_000L
 
 class MainActivity : ComponentActivity() {
     private val store by lazy { (application as App).store }
@@ -35,12 +42,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    store.sync()
+                    delay(CHECK_EVERY_MS)
+                }
+            }
+        }
         setContent { CompositionLocalProvider(LocalBoard provides board) { Look(settings.theme) { Notes(store, settings) } } }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        store.sync()
     }
 
     override fun onStop() {

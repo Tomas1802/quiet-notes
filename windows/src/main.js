@@ -22,7 +22,8 @@ const [board, next, page, panel, canvas, options, menu, driveBox] = ['board', 'n
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 let notes = []
-let drive = { state: 'off', installed: true }
+let drive = { state: 'off' }
+let signing = {} // { waiting } while Google's page is open in the browser, { why } if that went wrong
 let place = 'notes'
 let open = null // id of the note on the page
 let reading = false // the open note is shown as pages
@@ -432,28 +433,38 @@ function applyLook() {
 
 function renderDrive() {
   const [name, label] = {
-    off: ['cloud', 'Connect Google Drive'], saved: ['cloud_done', 'Saved to Drive'], failed: ['cloud_off', 'Not saved to Drive'],
+    off: ['cloud', 'Sign in with Google'], saved: ['cloud_done', 'Saved to Drive'], failed: ['cloud_off', 'Not saved to Drive'],
   }[drive.state]
   button($('cloud'), name, label)
   $('cloud').classList.toggle('failed', drive.state === 'failed')
 
-  const text = {
-    off: drive.found ? 'Your notes file is already in this PC\'s Google Drive.'
-      : drive.installed ? 'Keep your notes in one small file in Google Drive, shared with your phone.'
-        : 'Google Drive for desktop isn\'t running on this PC. Install it from google.com/drive/download and sign in with the same account as your phone, then come back here.',
-    saved: `Every change saves by itself. Last checked at ${new Date(drive.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`,
+  const text = signing.waiting ? 'Finish signing in in your browser. This page changes by itself when you\'re done.' : signing.why || {
+    off: 'Sign in with the same Google account here and on your phone, and both show the same notes. They live in one small file in your Google Drive. Notes can\'t see anything else there.',
+    saved: `Signed in as ${drive.email}. Every change saves by itself. Last checked at ${new Date(drive.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`,
     failed: drive.why,
   }[drive.state]
-  const path = drive.path ?? drive.found
-  const actions = drive.state === 'saved' ? [['disconnect', 'Disconnect']] : [
-    ...(drive.found ? [['found', 'Use this file']] : []),
-    ['open', 'Use my phone\'s file'],
-    ['create', 'Create a new file'],
-    ...(drive.state === 'failed' ? [['disconnect', 'Disconnect']] : []),
-  ].filter(([how]) => !(drive.found && how === 'open'))
-  const html = `<h2>Google Drive</h2><p>${escape(text)}</p>${path ? `<p class="path">${escape(path)}</p>` : ''}
-    ${actions.map(([how, name], i) => `<button data-drive="${how}" class="${i === 0 && drive.state !== 'saved' ? 'main' : ''}">${escape(name)}</button>`).join('')}`
+  const actions = [
+    ...(drive.state === 'off' || drive.lapsed ? [['in', signing.waiting ? 'Open the browser again' : 'Sign in with Google']] : []),
+    ...(drive.state === 'off' ? [] : [['out', 'Sign out']]),
+  ]
+  const html = `<h2>Google Drive</h2><p>${escape(text)}</p>
+    ${actions.map(([how, name]) => `<button data-drive="${how}" class="${how === 'in' && !signing.waiting ? 'main' : ''}">${name}</button>`).join('')}`
   if (html !== drawnDrive) driveBox.innerHTML = drawnDrive = html
+}
+
+async function signIn() {
+  const mine = signing = { waiting: true }
+  renderDrive()
+  let why
+  await sync(backend.connect().catch((error) => { why = String(error); return backend.sync() }))
+  if (signing !== mine) return // started over meanwhile
+  signing = { why }
+  renderDrive()
+}
+
+function signOut() {
+  signing = {}
+  sync(backend.disconnect())
 }
 
 // ---- wiring ----
@@ -500,7 +511,8 @@ menu.addEventListener('click', (e) => {
 })
 driveBox.addEventListener('click', (e) => {
   const how = e.target.closest('[data-drive]')?.dataset.drive
-  if (how) sync(how === 'disconnect' ? backend.disconnect() : backend.connect(how))
+  if (how === 'in') signIn()
+  if (how === 'out') signOut()
 })
 addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote() }

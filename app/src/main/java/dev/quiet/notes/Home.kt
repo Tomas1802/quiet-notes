@@ -1,5 +1,8 @@
 package dev.quiet.notes
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -65,6 +68,8 @@ fun Home(
     }
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var held by rememberSaveable { mutableStateOf<Long?>(null) } // the note whose options are open
+    // Out here, so Google's answer still arrives when the sheet was closed meanwhile.
+    val google = rememberLauncherForActivityResult(StartIntentSenderForResult()) { store.signedIn(it.data) }
     val view = settings.arrangement
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
@@ -107,7 +112,9 @@ fun Home(
     when (sheet) {
         Sheet.None -> Unit
         Sheet.Menu -> MenuSheet(store.drive, settings, onDrive = { sheet = Sheet.Drive }) { sheet = Sheet.None }
-        Sheet.Drive -> DriveSheet(store) { sheet = Sheet.None }
+        Sheet.Drive -> DriveSheet(
+            store, onSignIn = { store.signIn { google.launch(IntentSenderRequest.Builder(it.intentSender).build()) } },
+        ) { sheet = Sheet.None }
     }
     held?.let { NoteSheet(store, it) { held = null } }
 }
@@ -121,12 +128,12 @@ private fun Header(drive: Drive, archive: Boolean, onArchive: (Boolean) -> Unit,
         Spacer(Modifier.weight(1f))
         IconButton(onClick = { onSheet(Sheet.Drive) }) {
             val (icon, description) = when (drive) {
-                Drive.Off -> R.drawable.ic_cloud to "Connect Google Drive"
+                Drive.Off -> R.drawable.ic_cloud to "Sign in with Google"
                 Drive.Saving -> R.drawable.ic_cloud_sync to "Saving"
-                is Drive.Saved -> if (drive.inDrive) R.drawable.ic_cloud_done to "Saved to Drive" else R.drawable.ic_cloud_off to "Not in Google Drive"
+                is Drive.Saved -> R.drawable.ic_cloud_done to "Saved to Drive"
                 is Drive.Failed -> R.drawable.ic_cloud_off to "Not saved to Drive"
             }
-            Icon(painterResource(icon), description, tint = if (drive.needsAttention) MaterialTheme.colorScheme.error else soft)
+            Icon(painterResource(icon), description, tint = if (drive is Drive.Failed) MaterialTheme.colorScheme.error else soft)
         }
         IconButton(onClick = { onSheet(Sheet.Menu) }) { Icon(painterResource(R.drawable.ic_menu), "Views and themes", tint = soft) }
     }

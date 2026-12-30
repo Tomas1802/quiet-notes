@@ -17,7 +17,7 @@
 - **11 themes**, light and dark, or follow the system.
 - **Hold a note** (or right-click it) to pin, archive or delete it, or to change its look.
 - **Saves by itself**, on the device first and then to Drive.
-- **No account, server or tracking.** Neither app signs in to anything; they read and write one file that you choose.
+- **No server and no tracking.** Your notes go straight to your own Google Drive, and only if you sign in.
 
 ![A note open in the Windows app, with the font picker](docs/screenshots/editor.png)
 
@@ -41,11 +41,10 @@ and run it. No admin rights needed. New versions download in the background, and
 
 ## Sync
 
-1. On the phone, tap the cloud and create the notes file in Google Drive.
-2. On the PC, install [Google Drive for desktop](https://www.google.com/drive/download/) with the same account, click the cloud and
-   choose that file.
+Tap the cloud in each app, choose **Sign in with Google**, and use the same account in both. That's all: they share one small file in
+your Google Drive and look for changes every few seconds while they're open.
 
-When a note was changed in both places, the newest edit wins.
+The apps can only open the file they made, nothing else in your Drive ([privacy](PRIVACY.md)). When a note was changed in both places, the newest edit wins.
 
 ## Connect Claude
 
@@ -59,7 +58,7 @@ reads is sent to Anthropic.
 
 ## The file
 
-`notes.json.gz` is a gzipped JSON list with one row per note, so any unzip tool opens it:
+`Quiet Notes.json.gz` is a gzipped JSON list with one row per note, so any unzip tool opens it:
 
 `[created, changed - created, pinned + 2 * archived + 4 * justified + 8 * pages, font, color, "text"]`
 
@@ -86,11 +85,14 @@ cd ..
 ./gradlew testDebugUnitTest installDebug        # Android
 ```
 
+Google sign-in on Windows needs the client secret of the desktop app in the Google Cloud project, as `NOTES_GOOGLE_SECRET` in the
+build's environment. Everything else works without it. Android needs nothing, but Google only accepts builds signed with the release key.
+
 ## Releasing
 
 1. Raise the version in `app/build.gradle.kts`, `windows/package.json`, `windows/src-tauri/Cargo.toml` and `windows/src-tauri/tauri.conf.json`.
 2. Push a tag like `v0.3.1`. The workflow publishes the signed Windows installer plus `latest.json`, which installed copies read.
-   It needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets.
+   It needs the `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `NOTES_GOOGLE_SECRET` secrets.
 3. Run `./gradlew assembleRelease` on the PC that holds the Android key, then attach the APK with `gh release upload`.
    A build signed with another key won't install over existing copies.
 

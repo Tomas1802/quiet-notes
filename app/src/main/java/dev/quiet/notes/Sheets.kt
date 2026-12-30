@@ -1,12 +1,6 @@
 package dev.quiet.notes
 
-import android.content.Context
-import android.content.Intent
-import android.provider.DocumentsContract
 import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -89,12 +83,12 @@ fun MenuSheet(drive: Drive, settings: Settings, onDrive: () -> Unit, onDismiss: 
         Icon(painterResource(R.drawable.ic_cloud), null, tint = colors.primary)
         Text("Google Drive", Modifier.weight(1f), style = NoteFonts[0].style(16f, colors.onBackground))
         val state = when (drive) {
-            Drive.Off -> "Not connected"
+            Drive.Off -> "Signed out"
             is Drive.Failed -> "Needs attention"
-            is Drive.Saved -> if (drive.inDrive) "Connected" else "Not in Drive"
+            is Drive.Saved -> "Signed in"
             Drive.Saving -> "Saving…"
         }
-        Text(state, style = NoteFonts[0].style(14f, if (drive.needsAttention) colors.error else colors.onSurfaceVariant))
+        Text(state, style = NoteFonts[0].style(14f, if (drive is Drive.Failed) colors.error else colors.onSurfaceVariant))
     }
 }
 
@@ -122,54 +116,24 @@ private fun Swatch(name: String, selected: Boolean, themes: List<NoteTheme>, mod
     }
 }
 
-/**
- * Asks the picker to open in Drive's first account instead of wherever it was last.
- * ponytail: Drive doesn't document this address. If it ever changes, the picker just opens in its usual place.
- */
-private fun Intent.startInDrive() = putExtra(
-    DocumentsContract.EXTRA_INITIAL_URI,
-    DocumentsContract.buildRootUri("com.google.android.apps.docs.storage", "acc=1"),
-)
-
-private class CreateInDrive : CreateDocument("application/gzip") {
-    override fun createIntent(context: Context, input: String) = super.createIntent(context, input).startInDrive()
-}
-
-private class OpenFromDrive : OpenDocument() {
-    override fun createIntent(context: Context, input: Array<String>) = super.createIntent(context, input).startInDrive()
-}
-
 @Composable
-fun DriveSheet(store: Store, onDismiss: () -> Unit) = Drawer(onDismiss) {
-    val create = rememberLauncherForActivityResult(CreateInDrive()) { if (it != null) store.connect(it, created = true) }
-    val open = rememberLauncherForActivityResult(OpenFromDrive()) { if (it != null) store.connect(it, created = false) }
+fun DriveSheet(store: Store, onSignIn: () -> Unit, onDismiss: () -> Unit) = Drawer(onDismiss) {
     val context = LocalContext.current
-    val body = NoteFonts[0].style(16f, MaterialTheme.colorScheme.onSurfaceVariant)
     val state = store.drive
     Title("Google Drive")
     Text(
         when (state) {
-            Drive.Off -> "Keep all your notes in one small compressed file. Your phone will ask where to put it: choose Drive, then Save."
+            Drive.Off -> "Sign in with the same Google account here and on your PC, and both show the same notes. " +
+                "They live in one small file in your Google Drive. Notes can't see anything else there."
             Drive.Saving -> "Saving…"
-            is Drive.Saved -> {
-                val time = DateFormat.getTimeFormat(context).format(Date(state.at))
-                if (state.inDrive) "Every change saves by itself to your file in Google Drive. Last saved at $time."
-                else "Your notes file isn't in Google Drive but somewhere else, probably on this phone, so your other devices can't see it. " +
-                    "To move to Drive, create a new file there. All your notes go along."
-            }
+            is Drive.Saved -> "Signed in as ${state.email}. Every change saves by itself. " +
+                "Last checked at ${DateFormat.getTimeFormat(context).format(Date(state.at))}."
             is Drive.Failed -> state.why
         },
-        style = body,
+        style = NoteFonts[0].style(16f, MaterialTheme.colorScheme.onSurfaceVariant),
     )
-    if (state is Drive.Off || state.needsAttention) {
-        Button({ create.launch("notes.json.gz") }, Modifier.fillMaxWidth()) { Text("Create a new file") }
-        TextButton({ open.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Use a file I already have") }
-        Text(
-            "If it opens somewhere else, tap ☰ at the top left of that screen and pick Drive. An arrow there instead? " +
-                "Tap it until ☰ shows. If Drive isn't listed, open the Drive app and sign in first.",
-            style = NoteFonts[0].style(14f, MaterialTheme.colorScheme.onSurfaceVariant),
-        )
+    if (state is Drive.Off || state is Drive.Failed && state.lapsed) {
+        Button(onSignIn, Modifier.fillMaxWidth()) { Text("Sign in with Google") }
     }
-    if (state is Drive.Failed) TextButton({ store.sync() }, Modifier.fillMaxWidth()) { Text("Try again") }
-    if (state !is Drive.Off) TextButton({ store.disconnect() }, Modifier.fillMaxWidth()) { Text("Disconnect") }
+    if (store.email != null) TextButton({ store.signOut() }, Modifier.fillMaxWidth()) { Text("Sign out") }
 }

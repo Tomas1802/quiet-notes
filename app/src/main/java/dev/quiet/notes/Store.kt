@@ -1,13 +1,19 @@
 package dev.quiet.notes
 
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.util.AtomicFile
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -18,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,23 +32,18 @@ import kotlinx.coroutines.withContext
 private const val TAG = "Notes"
 private const val LOCAL_DELAY_MS = 400L
 private const val DRIVE_DELAY_MS = 2_500L
-private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+private const val SAVE_LATER = 1
 
 sealed interface Drive {
     data object Off : Drive
     data object Saving : Drive
-    /** [inDrive] is false when the chosen file is somewhere else, such as the phone's own storage. */
-    data class Saved(val at: Long, val inDrive: Boolean) : Drive
-    data class Failed(val why: String) : Drive
-
-    val needsAttention get() = this is Failed || this is Saved && !inDrive
+    data class Saved(val at: Long, val email: String) : Drive
+    /** [lapsed] means that only signing in again helps. */
+    data class Failed(val why: String, val lapsed: Boolean = false) : Drive
 }
 
-/** Google Drive hands out its files under this name, plus ".legacy" on some phones. */
-fun isInDrive(authority: String?) = authority.orEmpty().startsWith("com.google.android.apps.docs.storage")
-
 /**
- * Holds every note. Edits are saved on the phone almost at once, then to the connected Drive file.
+ * Holds every note. Edits are saved on the phone almost at once, then to the file in Google Drive.
  * State is only touched on the main thread; file work runs on IO.
  */
 class Store(private val context: Context) {
@@ -50,22 +52,22 @@ class Store(private val context: Context) {
     private val prefs = context.getSharedPreferences("drive", Context.MODE_PRIVATE)
     private val localLock = Mutex()
     private val driveLock = Mutex()
+    private val google by lazy { Google(context) }
+    private val driveFile = DriveFile()
+    private var seen: Seen? = null
+    @Volatile private var key: Pair<String, String>? = null // with its account, because one's key must never serve another
     private var pending: Job? = null
     private var localFailed = false
 
     var notes by mutableStateOf(load())
         private set
-    var drive by mutableStateOf(if (uri == null) Drive.Off else Drive.Saving)
+    var drive by mutableStateOf(if (email == null) Drive.Off else Drive.Saving)
         private set
 
-    private var uri: Uri?
-        get() = prefs.getString("uri", null)?.let(Uri::parse)
-        set(value) = prefs.edit().putString("uri", value?.toString()).apply()
-
-    /** True until the first successful save into a file this app created: some providers can't read it before then. */
-    private var fresh: Boolean
-        get() = prefs.getBoolean("fresh", false)
-        set(value) = prefs.edit().putBoolean("fresh", value).apply()
+    /** The Google account in use. */
+    var email: String?
+        get() = prefs.getString("email", null)
+        private set(value) = prefs.edit().putString("email", value).apply()
 
     /** A note that doesn't exist yet starts out blank. */
     fun find(id: Long): Note =
@@ -83,105 +85,117 @@ class Store(private val context: Context) {
             delay(LOCAL_DELAY_MS)
             scope.launch { saveLocal() }
             delay(DRIVE_DELAY_MS)
-            sync()
+            scope.launch { sync() }
         }
     }
 
     /** Leaving the app: save now instead of waiting for the pause in typing. */
     fun flush() {
-        if (pending?.isActive != true) return
-        pending?.cancel()
-        scope.launch { saveLocal() }
-        sync()
-    }
-
-    fun connect(picked: Uri, created: Boolean) {
-        try {
-            context.contentResolver.takePersistableUriPermission(picked, READ_WRITE)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "No lasting write access", e)
-            drive = Drive.Failed("That file is read-only. Choose one you can edit.")
-            return
+        if (pending?.isActive == true) {
+            pending?.cancel()
+            scope.launch { saveLocal() }
         }
-        if (uri != picked) release()
-        uri = picked
-        fresh = created
+        if (email == null || seen?.notes == notes) return
+        scope.launch { sync() }
+        // Android may stop the app before that's done, or the phone may be offline.
+        val job = JobInfo.Builder(SAVE_LATER, ComponentName(context, SaveJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
+        context.getSystemService(JobScheduler::class.java).schedule(job)
+    }
+
+    /** Asks for an account; [show] opens Google's own screen, whose answer goes to [signedIn]. */
+    fun signIn(show: (PendingIntent) -> Unit) = signingIn {
+        val result = withContext(Dispatchers.IO) { google.ask() }
+        val screen = result.pendingIntent
+        if (result.hasResolution() && screen != null) show(screen) else enter(result)
+    }
+
+    /** Without [data], the person closed Google's screen. */
+    fun signedIn(data: Intent?) {
+        if (data != null) signingIn { enter(google.answer(data)) }
+    }
+
+    private suspend fun enter(result: AuthorizationResult) {
+        val fresh = result.accessToken ?: throw SignedOut()
+        drive = Drive.Saving
+        val account = withContext(Dispatchers.IO) { driveFile.email(fresh) }
+        email = account
+        key = account to fresh
+        seen = null
         sync()
     }
 
-    fun disconnect() {
-        release()
-        uri = null
+    private fun signingIn(work: suspend () -> Unit) {
+        scope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // Play services wraps its errors in several kinds.
+                Log.w(TAG, "Sign-in failed", e)
+                val closed = (e as? ApiException)?.statusCode == CommonStatusCodes.CANCELED
+                if (!closed) drive = Drive.Failed("Google didn't finish the sign-in. Check your connection and try again.", lapsed = true)
+            }
+        }
+    }
+
+    /** Only forgets the account here. Taking back the permission would sign out the PC too. */
+    fun signOut() {
+        email = null
+        key = null
+        seen = null
         drive = Drive.Off
     }
 
-    private fun release() {
-        val old = uri ?: return
-        try {
-            context.contentResolver.releasePersistableUriPermission(old, READ_WRITE)
-        } catch (e: SecurityException) {
-            Log.i(TAG, "Access was already gone", e)
-        }
+    /** Brings this phone and Drive in step. False if that should be tried again. */
+    suspend fun sync(): Boolean {
+        if (localFailed) saveLocal()
+        return driveLock.withLock { email?.let { exchange(it) } ?: true }
     }
 
-    fun sync() {
-        scope.launch {
-            if (localFailed) saveLocal()
-            driveLock.withLock { uri?.let { exchange(it) } }
-        }
-    }
-
-    /** Reads the Drive file, merges it with what's here, and writes back only if that changed something. */
-    private suspend fun exchange(target: Uri) {
-        drive = Drive.Saving
+    private suspend fun exchange(account: String): Boolean {
+        if (drive !is Drive.Failed && seen?.notes != notes) drive = Drive.Saving
         val result = try {
-            val remote = withContext(Dispatchers.IO) { if (fresh) readOrEmpty(target) else read(target) }
-            // Merge into the notes as they are now, so typing during the download isn't lost.
-            // ponytail: whole-note last-write-wins; keep both copies if you ever edit one note on two phones at once.
-            val merged = merge(notes, remote, System.currentTimeMillis())
-            if (merged != notes) {
-                notes = merged
-                saveLocal()
+            val latest = withKey(account) { key ->
+                driveFile.exchange(key, seen, { runBlocking(Dispatchers.Main) { notes } }) { remote -> runBlocking(Dispatchers.Main) { take(remote) } }
             }
-            if (merged != remote) withContext(Dispatchers.IO) { write(target, encode(merged)) }
-            if (uri == target) fresh = false
-            Drive.Saved(System.currentTimeMillis(), isInDrive(target.authority))
+            if (email == account) seen = latest
+            Drive.Saved(System.currentTimeMillis(), account)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) { // Document providers throw nearly anything across the process boundary.
+        } catch (e: Exception) { // Play services wraps its errors in several kinds.
             Log.w(TAG, "Sync failed", e)
-            Drive.Failed(
-                when (e) {
-                    is BadFile -> "That file isn't a notes backup, or it's damaged, so it was left untouched. Your notes are safe on this phone. Create a new file or choose another."
-                    is SecurityException -> "Access to the notes file was removed. Choose it again."
-                    else -> "Couldn't reach the notes file. Your notes are safe on this phone and will be saved there next time."
-                }
-            )
+            when (e) {
+                is BadFile -> Drive.Failed("The notes file in your Google Drive is damaged, so it was left untouched. Your notes are safe on this phone.")
+                is SignedOut, is BadKey -> Drive.Failed("Google signed you out. Sign in again to keep your devices in step. Your notes are safe on this phone.", lapsed = true)
+                is DriveFull -> Drive.Failed("Your Google Drive is full, so your last changes are only on this phone.")
+                else -> Drive.Failed("Can't reach Google Drive. Your notes are safe on this phone and will be saved there when it's back.")
+            }
         }
-        if (uri == target && !localFailed) drive = result
+        if (email == account && !localFailed) drive = result
+        return result is Drive.Saved || result is Drive.Failed && result.lapsed
     }
 
-    private fun readOrEmpty(target: Uri): List<Note> = try {
-        read(target)
-    } catch (e: Exception) {
-        Log.i(TAG, "New file can't be read yet", e)
-        emptyList()
+    /** Merges into the notes as they are now, so typing during the download isn't lost. */
+    private suspend fun take(remote: List<Note>): List<Note> {
+        // ponytail: whole-note last-write-wins; keep both copies if you ever edit one note on two devices at once.
+        val merged = merge(notes, remote, System.currentTimeMillis())
+        if (merged != notes) {
+            notes = merged
+            saveLocal()
+        }
+        return merged
     }
 
-    private fun read(target: Uri): List<Note> {
-        val input = context.contentResolver.openInputStream(target) ?: throw IOException("Provider returned no stream")
-        return decode(input.use { it.readCapped() })
-    }
-
-    private fun write(target: Uri, bytes: ByteArray) {
-        val resolver = context.contentResolver
-        val output = try {
-            resolver.openOutputStream(target, "wt")
-        } catch (e: Exception) {
-            Log.i(TAG, "Provider has no truncate mode", e) // decode() ignores leftovers after a shorter write
-            resolver.openOutputStream(target, "w")
-        } ?: throw IOException("Provider returned no stream")
-        output.use { it.write(bytes) }
+    /** Keys last about an hour, so a refused one is replaced once before giving up. */
+    private suspend fun <T> withKey(account: String, work: (String) -> T): T = withContext(Dispatchers.IO) {
+        fun next() = google.key(account).also { key = account to it }
+        val old = key?.takeIf { it.first == account }?.second ?: next()
+        try {
+            work(old)
+        } catch (e: BadKey) {
+            google.forget(old)
+            work(next())
+        }
     }
 
     private suspend fun saveLocal() = localLock.withLock {
@@ -199,7 +213,7 @@ class Store(private val context: Context) {
             }
             if (localFailed) {
                 localFailed = false
-                if (uri == null) drive = Drive.Off
+                if (email == null) drive = Drive.Off
             }
         } catch (e: IOException) {
             Log.e(TAG, "Local save failed", e)

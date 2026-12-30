@@ -34,8 +34,8 @@ android {
         applicationId = "dev.quiet.notes"
         minSdk = 26 // variable fonts
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
     buildTypes {
         // ponytail: signed with the debug key of the PC that builds it. Changing it means reinstalling; do that before any app store.
@@ -58,6 +58,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517") // android.jar only stubs org.json
 }

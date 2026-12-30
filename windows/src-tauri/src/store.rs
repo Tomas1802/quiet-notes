@@ -1,24 +1,25 @@
-//! Keeps the notes in memory, in a local file, and in the connected Drive file.
+//! Keeps the notes in memory, in a local file, and in the file in Google Drive.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::notes::{decode, encode, merge, Note, MAX_BYTES};
+use crate::google::{Google, Servers};
+use crate::notes::{decode, encode, merge, Note};
 
-pub const FILE_NAME: &str = "notes.json.gz";
+const FILE_NAME: &str = "notes.json.gz";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Drive {
-    /// `found` is a notes file already sitting in this PC's Google Drive folder.
-    Off { found: Option<PathBuf>, installed: bool },
-    Saved { at: i64, path: PathBuf },
-    Failed { why: String },
+    Off,
+    Saved { at: i64, email: String },
+    /// `lapsed` means that only signing in again helps.
+    Failed { why: String, lapsed: bool },
     /// An earlier sync is still waiting for Drive.
     Busy,
 }
@@ -29,25 +30,33 @@ pub struct Snapshot {
     pub drive: Drive,
 }
 
+/// The Drive file as this app last read or wrote it.
+struct Seen {
+    id: String,
+    md5: String,
+    notes: Vec<Note>,
+}
+
 pub struct Store {
     dir: PathBuf,
+    pub google: Google,
     notes: Mutex<Vec<Note>>,
     /// What the local file holds, to skip needless writes. Always locked before `notes`.
     saved: Mutex<Vec<Note>>,
-    /// Held while using the Drive file, which can hang. Saving on this PC never waits for it.
-    turn: Mutex<()>,
+    /// Held while using Drive, which can be slow. Saving on this PC never waits for it.
+    turn: Mutex<Option<Seen>>,
 }
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Store {
-    pub fn open(dir: PathBuf) -> io::Result<Self> {
+    pub fn open(dir: PathBuf, servers: Servers) -> io::Result<Self> {
         fs::create_dir_all(&dir)?;
         let file = dir.join(FILE_NAME);
         let notes = match fs::read(&file) {
@@ -61,7 +70,8 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        Ok(Self { dir, saved: Mutex::new(notes.clone()), notes: Mutex::new(notes), turn: Mutex::new(()) })
+        let google = Google::open(&dir, servers);
+        Ok(Self { dir, google, saved: Mutex::new(notes.clone()), notes: Mutex::new(notes), turn: Mutex::default() })
     }
 
     pub fn put(&self, note: Note) {
@@ -71,56 +81,59 @@ impl Store {
 
     pub fn sync(&self) -> Snapshot {
         let drive = self.save_local().and_then(|_| match self.turn.try_lock() {
+            Ok(mut seen) => self.exchange(&mut seen),
+            Err(TryLockError::Poisoned(seen)) => self.exchange(&mut seen.into_inner()),
             Err(TryLockError::WouldBlock) => Ok(Drive::Busy),
-            _turn => self.exchange(),
         });
-        Snapshot { notes: lock(&self.notes).clone(), drive: drive.unwrap_or_else(|why| Drive::Failed { why }) }
+        let drive = match drive {
+            _ if self.google.email().is_none() => Drive::Off, // also when they signed out during a slow sync
+            Ok(drive) => drive,
+            Err(why) => Drive::Failed { why, lapsed: self.google.lapsed() },
+        };
+        Snapshot { notes: lock(&self.notes).clone(), drive }
     }
 
-    pub fn connect(&self, path: &Path) -> Result<(), String> {
-        let _turn = lock(&self.turn);
-        if !path.exists() {
-            let bytes = encode(&lock(&self.notes)).map_err(|e| e.to_string())?;
-            fs::write(path, bytes).map_err(|e| format!("Couldn't create the file there: {e}"))?;
-        }
-        fs::write(self.link(), path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())
+    /// One more sync after any that is still running, so closing the app right after typing loses nothing.
+    pub fn finish(&self) {
+        drop(lock(&self.turn));
+        self.sync();
     }
 
-    pub fn disconnect(&self) {
-        let _turn = lock(&self.turn);
-        let _ = fs::remove_file(self.link()); // already gone is fine
-    }
-
-    fn link(&self) -> PathBuf {
-        self.dir.join("drive.txt")
+    pub fn sign_in(&self, browse: impl FnOnce(&str)) -> Result<(), String> {
+        self.google.sign_in(browse)?;
+        *lock(&self.turn) = None; // it may be another account
+        Ok(())
     }
 
     /// Reads the Drive file, merges it with what's here, and writes back only if that changed something.
-    fn exchange(&self) -> Result<Drive, String> {
-        let Ok(path) = fs::read_to_string(self.link()).map(PathBuf::from) else {
-            let folder = drive_folder();
-            let found = folder.as_ref().map(|f| f.join(FILE_NAME)).filter(|f| f.exists());
-            return Ok(Drive::Off { found, installed: folder.is_some() });
+    fn exchange(&self, seen: &mut Option<Seen>) -> Result<Drive, String> {
+        let Some(email) = self.google.email() else { return Ok(Drive::Off) };
+        let saved = Drive::Saved { at: now(), email };
+        let found = self.google.find(seen.as_ref().map(|s| s.id.as_str())).map_err(|t| t.why())?;
+        if let (Some(file), Some(seen)) = (&found, &*seen) {
+            if (&file.id, &file.md5) == (&seen.id, &seen.md5) && *lock(&self.notes) == seen.notes {
+                return Ok(saved);
+            }
+        }
+        let mut file = match found {
+            Some(file) => file,
+            None => self.google.create().map_err(|t| t.why())?,
         };
-        let unreachable = |e: io::Error| {
-            eprintln!("Drive file {}: {e}", path.display());
-            "Can't reach the Drive file. Check that Google Drive is running. Your notes are safe on this PC.".to_owned()
-        };
-        let mut bytes = Vec::new();
-        File::open(&path).and_then(|f| f.take(MAX_BYTES).read_to_end(&mut bytes)).map_err(unreachable)?;
-        let remote = decode(&bytes)
-            .ok_or("That file isn't a notes backup, or it's damaged, so it was left untouched. Your notes are safe on this PC.")?;
+        let remote = decode(&self.google.read(&file.id).map_err(|t| t.why())?)
+            .ok_or("The notes file in your Google Drive is damaged, so it was left untouched. Your notes are safe on this PC.")?;
         let merged = {
             let mut notes = lock(&self.notes);
             *notes = merge(&notes, &remote, now());
             notes.clone()
         };
+        // ponytail: another device can write between the read and this. It still has its own notes, so its next sync puts them back.
         if merged != remote {
-            // Written in place on purpose: replacing the file would give it a new identity in Drive and cut off the phone.
-            fs::write(&path, encode(&merged).map_err(|e| e.to_string())?).map_err(unreachable)?;
+            let bytes = encode(&merged).map_err(|e| e.to_string())?;
+            file = self.google.write(&file.id, bytes).map_err(|t| t.why())?;
         }
+        *seen = Some(Seen { id: file.id, md5: file.md5, notes: merged });
         self.save_local()?;
-        Ok(Drive::Saved { at: now(), path })
+        Ok(saved)
     }
 
     pub fn save_local(&self) -> Result<(), String> {
@@ -143,17 +156,12 @@ impl Store {
     }
 }
 
-/// Google Drive for desktop shows up as a drive letter, or as a folder in the user's home when it mirrors files.
-pub fn drive_folder() -> Option<PathBuf> {
-    let letters = ('D'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\")));
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    // ponytail: English and Spanish names; the file picker covers any other language.
-    letters.chain(home).flat_map(|root| ["My Drive", "Mi unidad"].map(|name| root.join(name))).find(|p| p.is_dir())
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::fake_drive::FakeDrive;
     use crate::notes::tests::note;
 
     fn folder(name: &str) -> PathBuf {
@@ -167,63 +175,159 @@ mod tests {
         notes.iter().map(|n| n.text.as_str()).collect()
     }
 
+    fn device(dir: &Path, name: &str, drive: &FakeDrive) -> Store {
+        let store = Store::open(dir.join(name), drive.servers()).unwrap();
+        store.sign_in(|page| drive.agree(page)).unwrap();
+        store
+    }
+
     #[test]
     fn two_devices_share_one_file() {
-        let dir = folder("share");
-        let file = dir.join("drive.json.gz");
-        let (pc, phone) = (Store::open(dir.join("pc")).unwrap(), Store::open(dir.join("phone")).unwrap());
+        let (dir, drive) = (folder("share"), FakeDrive::start());
         let t = now();
+        let (pc, phone) = (device(&dir, "pc", &drive), device(&dir, "phone", &drive));
         pc.put(note(t, t, "from pc"));
-        pc.connect(&file).unwrap();
+        pc.sync();
         phone.put(note(t + 1, t + 1, "from phone"));
-        phone.connect(&file).unwrap();
         assert_eq!(texts(&phone.sync().notes), ["from pc", "from phone"]);
         phone.put(note(t, t + 50, "edited on phone"));
         phone.sync();
         assert_eq!(texts(&pc.sync().notes), ["edited on phone", "from phone"]);
+        assert_eq!(drive.files().len(), 1);
         drop(pc);
-        assert_eq!(texts(&Store::open(dir.join("pc")).unwrap().sync().notes), ["edited on phone", "from phone"]);
+        let again = Store::open(dir.join("pc"), drive.servers()).unwrap(); // still signed in after a restart
+        assert!(matches!(again.sync().drive, Drive::Saved { email, .. } if email == "ana@example.com"));
+        assert_eq!(texts(&again.sync().notes), ["edited on phone", "from phone"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_wrong_file_is_never_overwritten() {
-        let dir = folder("wrong");
-        let file = dir.join("holiday.jpg");
-        fs::write(&file, b"not notes").unwrap();
-        let store = Store::open(dir.join("pc")).unwrap();
-        store.put(note(now(), now(), "mine"));
-        store.connect(&file).unwrap();
-        let after = store.sync();
+    fn nothing_new_means_no_download_and_no_upload() {
+        let (dir, drive) = (folder("idle"), FakeDrive::start());
+        let pc = device(&dir, "pc", &drive);
+        pc.put(note(now(), now(), "a"));
+        pc.sync();
+        let before = drive.transfers();
+        pc.sync();
+        pc.sync();
+        assert_eq!(drive.transfers(), before);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_files_become_one() {
+        let (dir, drive) = (folder("twins"), FakeDrive::start());
+        let (pc, phone) = (device(&dir, "pc", &drive), device(&dir, "phone", &drive));
+        let t = now();
+        pc.put(note(t, t, "from pc"));
+        phone.put(note(t + 1, t + 1, "from phone"));
+        drive.hide_new_files(true); // as when both start at the same moment
+        pc.sync();
+        phone.sync();
+        assert_eq!(drive.files().len(), 2);
+        pc.sync();
+        assert_eq!(drive.files().len(), 2, "keeps using the file it just made");
+        drive.hide_new_files(false);
+        phone.sync();
+        assert_eq!(texts(&pc.sync().notes), ["from pc", "from phone"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_file_is_made_again() {
+        let (dir, drive) = (folder("deleted"), FakeDrive::start());
+        let pc = device(&dir, "pc", &drive);
+        pc.put(note(now(), now(), "mine"));
+        pc.sync();
+        drive.delete_all();
+        assert!(matches!(pc.sync().drive, Drive::Saved { .. }));
+        assert_eq!(texts(&decode(&drive.files()[0]).unwrap()), ["mine"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_is_never_overwritten() {
+        let (dir, drive) = (folder("damaged"), FakeDrive::start());
+        drive.add(b"not notes");
+        let pc = device(&dir, "pc", &drive);
+        pc.put(note(now(), now(), "mine"));
+        let after = pc.sync();
         assert!(matches!(after.drive, Drive::Failed { .. }));
         assert_eq!(texts(&after.notes), ["mine"]);
-        assert_eq!(fs::read(&file).unwrap(), b"not notes");
+        assert_eq!(drive.files(), [b"not notes"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_hanging_drive_never_blocks_saving() {
-        let dir = folder("hang");
-        let store = Store::open(dir.join("pc")).unwrap();
-        store.connect(&dir.join("drive.json.gz")).unwrap();
-        let _stuck = lock(&store.turn);
-        store.put(note(now(), now(), "typed meanwhile"));
-        assert_eq!(store.sync().drive, Drive::Busy);
-        assert_eq!(texts(&Store::open(dir.join("pc")).unwrap().sync().notes), ["typed meanwhile"]);
+    fn a_slow_drive_never_blocks_saving() {
+        let (dir, drive) = (folder("slow"), FakeDrive::start());
+        let pc = device(&dir, "pc", &drive);
+        let _stuck = lock(&pc.turn);
+        pc.put(note(now(), now(), "typed meanwhile"));
+        assert_eq!(pc.sync().drive, Drive::Busy);
+        assert_eq!(texts(&Store::open(dir.join("pc"), drive.servers()).unwrap().sync().notes), ["typed meanwhile"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_missing_drive_keeps_notes_local() {
-        let dir = folder("missing");
-        let file = dir.join("drive.json.gz");
-        let store = Store::open(dir.join("pc")).unwrap();
-        store.connect(&file).unwrap();
-        fs::remove_file(&file).unwrap();
-        store.put(note(now(), now(), "offline"));
-        assert!(matches!(store.sync().drive, Drive::Failed { .. }));
-        assert!(!file.exists());
-        assert_eq!(texts(&Store::open(dir.join("pc")).unwrap().sync().notes), ["offline"]);
+    fn closing_waits_for_a_sync_that_is_still_running() {
+        let (dir, drive) = (folder("closing"), FakeDrive::start());
+        let pc = device(&dir, "pc", &drive);
+        std::thread::scope(|threads| {
+            let turn = lock(&pc.turn);
+            pc.put(note(now(), now(), "last words"));
+            threads.spawn(|| pc.finish());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(drive.files().is_empty());
+            drop(turn);
+        });
+        assert_eq!(texts(&decode(&drive.files()[0]).unwrap()), ["last words"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn being_offline_differs_from_being_signed_out() {
+        let (dir, drive) = (folder("offline"), FakeDrive::start());
+        let pc = device(&dir, "pc", &drive);
+        pc.put(note(now(), now(), "mine"));
+        drive.fail_with(503);
+        assert!(matches!(pc.sync().drive, Drive::Failed { lapsed: false, .. }));
+        drive.fail_with(401);
+        assert!(matches!(pc.sync().drive, Drive::Failed { lapsed: false, .. }));
+        drive.withdraw();
+        assert!(matches!(pc.sync().drive, Drive::Failed { lapsed: true, .. }));
+        let again = Store::open(dir.join("pc"), drive.servers()).unwrap(); // still says so after a restart
+        assert!(matches!(again.sync().drive, Drive::Failed { lapsed: true, .. }));
+        assert_eq!(texts(&again.sync().notes), ["mine"]);
+        again.google.sign_out();
+        assert_eq!(again.sync().drive, Drive::Off);
+        assert!(!dir.join("pc/google.bin").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_sign_in_is_not_readable_on_disk() {
+        let (dir, drive) = (folder("sealed"), FakeDrive::start());
+        device(&dir, "pc", &drive);
+        let sealed = fs::read(dir.join("pc/google.bin")).unwrap();
+        for secret in ["refresh-1", "ana@"] {
+            assert!(!sealed.windows(secret.len()).any(|w| w == secret.as_bytes()));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saying_no_or_starting_over_leaves_you_signed_out() {
+        let (dir, drive) = (folder("no"), FakeDrive::start());
+        let pc = Store::open(dir.join("pc"), drive.servers()).unwrap();
+        assert!(pc.sign_in(|page| drive.visit(page, "error=access_denied")).is_err());
+        assert_eq!(pc.sync().drive, Drive::Off);
+        pc.sign_in(|page| {
+            drive.visit(&page.replace("state=", "state=forged"), "code=evil"); // someone else's answer is ignored
+            pc.google.sign_out();
+        })
+        .unwrap();
+        assert_eq!(pc.sync().drive, Drive::Off);
         fs::remove_dir_all(dir).unwrap();
     }
 }

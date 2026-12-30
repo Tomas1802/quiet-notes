@@ -1,6 +1,6 @@
 [package]
 name = "quiet-notes"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 
 [build-dependencies]
@@ -14,6 +14,13 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 flate2 = "1"
+# For Google sign-in. Tauri and its updater already bring all of these along.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+sha2 = "0.11"
+base64 = "0.23"
+getrandom = "0.4"
+windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true
