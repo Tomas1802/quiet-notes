@@ -190,7 +190,7 @@ aside:popover-open { display: grid; gap: 12px; }
 .desks > span > span { display: flex; align-items: center; width: min(38px, 70%); height: 28px; padding: 7px; border-radius: 2px 8px 8px; }
 .desks > span > span::after { content: ''; flex: 1; height: 2.5px; margin-left: 3px; background: currentColor; }
 .desks i { width: 2.5px; height: 100%; }
-#drive p, #claudePanel p { color: var(--soft); }
+aside p { color: var(--soft); }
 :is(#drive, #claudePanel) .path { font: 13px F5, monospace; overflow-wrap: anywhere; user-select: text; }
 #drive button, #claudePanel [data-do] { padding: 10px 16px; text-align: center; border-radius: var(--corner); color: var(--accent); font-weight: 500; }
 #drive button:hover, #claudePanel [data-do]:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -204,8 +204,8 @@ aside:popover-open { display: grid; gap: 12px; }
 #claude.busy svg { animation: breathe 1s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: .35; } }
 #claudePanel { overflow-y: auto; }
-#claudePanel .fine { font-size: 14px; }
-#claudePanel .problem { color: light-dark(#9C3527, #F5AFA0); }
+aside .fine { font-size: 14px; }
+aside .problem { color: light-dark(#9C3527, #F5AFA0); }
 #claudePanel h3 { margin: 6px 0 0; font-size: 15px; font-weight: 500; }
 .folders { display: grid; gap: 6px; max-height: 268px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
 .folders button { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 10px 14px; border-radius: var(--corner); background: var(--desk); }
@@ -219,7 +219,7 @@ aside:popover-open { display: grid; gap: 12px; }
 #claudePanel li b { font-weight: 500; }
 #claudePanel [data-undo] { padding: 4px 10px; border-radius: 10px; color: var(--accent); font-size: 14px; font-weight: 500; }
 #claudePanel [data-undo]:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-#claudePanel [role=switch] { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; color: var(--ink); font-weight: 400; text-align: left; }
+:is(#menu, #claudePanel) [role=switch] { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; color: var(--ink); font-weight: 400; text-align: left; }
 #claudePanel [role=switch]:hover { background: none; }
 [role=switch] i { width: 42px; height: 24px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 25%, transparent); transition: background .15s; }
 [role=switch] i::after { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--paper); transition: translate .15s; }

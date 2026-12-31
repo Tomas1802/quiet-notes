@@ -200,8 +200,9 @@ private fun Page(
     var focused by remember { mutableStateOf(false) }
 
     fun change(next: TextFieldValue) {
+        val was = field.text
         field = next
-        store.edit(note.id) { copy(text = next.text) }
+        store.edit(note.id) { copy(text = joinTexts(was, next.text, text)) } // another device's change may have come in just now
     }
     fun toggle(offset: Int): Boolean {
         val text = toggleTask(field.text, offset) ?: return false
@@ -211,7 +212,7 @@ private fun Page(
     // A sync can bring a newer version of the open note.
     LaunchedEffect(note.text) {
         val latest = store.find(note.id).text
-        if (latest != field.text) field = skipHidden(field, TextFieldValue(latest, TextRange(minOf(field.selection.end, latest.length))))
+        if (latest != field.text) field = skipHidden(field, TextFieldValue(latest, TextRange(caretAfter(field.selection.end, field.text, latest))))
     }
     LaunchedEffect(Unit) { if (note.text.isEmpty()) focus.requestFocus() }
     CleanCopies(field)
@@ -321,8 +322,9 @@ private fun Tools(store: Store, note: Note, state: MutableState<TextFieldValue>,
                             .background(colors.onSurface.copy(alpha = if (selected) 0.13f else 0f))
                             .selectable(selected, role = Role.RadioButton) {
                                 colorWords(field, ink?.name)?.let {
+                                    val was = field.text
                                     field = it
-                                    store.edit(note.id) { copy(text = it.text) }
+                                    store.edit(note.id) { copy(text = joinTexts(was, it.text, text)) }
                                 }
                             }
                             .clearAndSetSemantics { contentDescription = ink?.name ?: "no color" },

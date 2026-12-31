@@ -19,6 +19,16 @@ struct State {
     transfers: usize,
     fails: Option<u16>,
     withdrawn: bool,
+    uploads: Uploads,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Uploads {
+    #[default]
+    Work,
+    Fail,
+    /// They arrive, but the connection breaks before the answer.
+    LoseAnswers,
 }
 
 pub struct FakeDrive {
@@ -77,6 +87,10 @@ impl FakeDrive {
 
     pub fn fail_with(&self, status: u16) {
         lock(&self.state).fails = Some(status);
+    }
+
+    pub fn set_uploads(&self, uploads: Uploads) {
+        lock(&self.state).uploads = uploads;
     }
 
     pub fn withdraw(&self) {
@@ -140,8 +154,10 @@ fn respond(state: &mut State, method: &str, address: &str, body: Vec<u8>, key: b
         ("GET", Some(id)) => good(row(state, id)),
         ("PATCH", Some(id)) => {
             state.transfers += 1;
-            state.files[id] = body;
-            good(row(state, id))
+            if state.uploads != Uploads::Fail {
+                state.files[id] = body;
+            }
+            if state.uploads == Uploads::Work { good(row(state, id)) } else { (503, b"{}".to_vec()) }
         }
         ("POST", None) => {
             state.files.push(Vec::new());

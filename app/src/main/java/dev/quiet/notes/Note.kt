@@ -38,17 +38,14 @@ private const val KEEP_DELETED_MS = 90L * 24 * 60 * 60 * 1000
 /** Far above any real set of notes; stops a wrongly picked video or a zip bomb from exhausting memory. */
 private const val MAX_BYTES = 32 * 1024 * 1024
 
-/** The newest version of each note wins, and so does its newest place; on a tie [local] does. */
-fun merge(local: List<Note>, remote: List<Note>, now: Long): List<Note> =
-    (remote + local).groupBy { it.id }.values
-        .map { versions ->
-            versions.reduce { a, b ->
-                val place = if (b.moved >= a.moved) b else a
-                (if (b.modified >= a.modified) b else a).copy(order = place.order, moved = place.moved)
-            }
-        }
+/** The notes of both sides, those on both joined by the rules in Merge.kt. [base] is what they had in common last. */
+fun merge(local: List<Note>, remote: List<Note>, base: List<Note>, now: Long): List<Note> {
+    val common = base.associateBy { it.id }
+    return (local + remote).groupBy { it.id }.values
+        .map { versions -> versions.reduce { mine, other -> join(mine, other, common[mine.id]) } }
         .filter { it.text.isNotBlank() || it.modified > now - KEEP_DELETED_MS }
         .sortedBy { it.id }
+}
 
 val ByOrder = compareByDescending<Note> { it.order }.thenByDescending { it.id }
 

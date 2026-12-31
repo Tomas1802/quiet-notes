@@ -58,6 +58,7 @@ function sampleBackend() {
   ]
   const signedIn = { state: 'saved', email: 'ana@example.com' }
   let drive = signedIn
+  let startup = false
   const snapshot = async () => ({ notes: [...notes], drive: drive.state === 'saved' ? { ...drive, at: Date.now() } : drive })
   return {
     sync: snapshot,
@@ -72,17 +73,26 @@ function sampleBackend() {
     },
     disconnect: () => { drive = { state: 'off' }; return snapshot() },
     dark: () => {},
+    startup: { get: async () => startup, set: async (on) => { startup = on } },
+    reveal: () => {},
+    inView: async () => document.visibilityState === 'visible',
     claude: previewClaude(),
   }
 }
 
 export const backend = tauri ? {
   sync: () => call('sync'),
-  put: (note) => call('put', { note }),
+  /** `was` is the version that `note` was made from. */
+  put: (note, was) => call('put', { note, was }),
   connect: () => call('connect'),
   disconnect: () => call('disconnect'),
   /** Match the window's title bar to the theme; null follows Windows. */
   dark: (dark) => tauri.window.getCurrentWindow().setTheme(dark === null ? null : dark ? 'dark' : 'light'),
+  /** Whether the app starts with Windows, and stays running when its window is closed. */
+  startup: { get: () => call('starts_with_windows'), set: (on) => call('start_with_windows', { on }) },
+  reveal: () => call('reveal_window'),
+  /** The page can't tell by itself that its window was closed. That's also why its timers keep their pace then. */
+  inView: async () => document.visibilityState === 'visible' && tauri.window.getCurrentWindow().isVisible(),
   /** The files that Claude Code works on. */
   claude: {
     scan: () => call('claude_scan'),

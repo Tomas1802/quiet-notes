@@ -94,6 +94,10 @@ export function mergeTexts(base, theirs, mine) {
   return diagrams(merged) === diagrams(theirs) + diagrams(mine) - diagrams(base) ? merged : null // none got damaged
 }
 
+const unticked = (text) => text.replace(/^([ \t]*[-*+] \[)[xX](?=\] )/gm, '$1 ')
+/** Whether nothing but checkboxes differs. */
+export const onlyTicked = (before, after) => before !== after && unticked(before) === unticked(after)
+
 /** A readable file name for a new note, different from those `taken`. */
 export function fileName(text, taken) {
   const title = text.replace(FENCE, '').split('\n').find((line) => line.trim()) ?? ''
@@ -110,7 +114,7 @@ export function fileName(text, taken) {
 /**
  * The running connection. `api` reaches the files, `notes()` lists the notes, `refresh()` brings in changes from other
  * devices, `busy(id)` tells if the person is in the middle of something there, and `apply(id, change)` makes Claude's
- * change and returns the note's new version. `opened()` is the id of the note on screen. `memory` keeps what it knows
+ * change and returns the note's new version. `opened()` finds the id of the note on screen. `memory` keeps what it knows
  * between starts of the app.
  */
 export function createBridge({ api, notes, refresh, busy, apply, opened, convert, memory }) {
@@ -203,7 +207,7 @@ export function createBridge({ api, notes, refresh, busy, apply, opened, convert
   }
 
   async function report() {
-    const shown = nameOf(opened())
+    const shown = nameOf(await opened())
     const list = [...problems].map(([name, why]) => `- ${name}: ${why}`)
     const text = `The Notes app is running.\nNote on screen: ${shown ?? 'none'}\nProblems:${list.length ? `\n${list.join('\n')}` : ' none'}\n`
     if (text === status) return

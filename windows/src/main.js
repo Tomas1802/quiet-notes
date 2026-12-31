@@ -1,7 +1,7 @@
 import Sortable from 'sortablejs'
 import './style.css'
 import { backend } from './backend.js'
-import { createBridge, mergeTexts } from './claude.js'
+import { createBridge, mergeTexts, onlyTicked } from './claude.js'
 import { createClaudeView } from './claude-view.js'
 import { findDiagrams, loadCanvas, picture, unpack } from './diagram.js'
 import { createEditor } from './editor.js'
@@ -34,6 +34,7 @@ let held = null // id of the note whose options are open
 let drawing = null // the open canvas: which note and diagram it shows, and how to play or close it
 let followed = null // id of the note that opened by itself, to show Claude's work
 let left = null // id of a followed note that the person closed
+let inView = false // the window was on screen a moment ago; asking takes a while, and what someone types meanwhile must not be lost
 let pressed = false // a card is held or dragged, so the board must stay as it is
 let glowing = new Map() // until when each card shows that Claude changed it
 let drawn = ''
@@ -67,8 +68,9 @@ function edit(id, change) {
 }
 
 function put(note) {
+  const was = notes.find((n) => n.id === note.id)
   notes = [...notes.filter((n) => n.id !== note.id), note]
-  backend.put(note).catch(failed)
+  backend.put(note, was).catch(failed)
   syncSoon()
 }
 
@@ -393,7 +395,10 @@ const bridge = createBridge({
   refresh: () => Promise.race([sync(), new Promise((resolve) => { setTimeout(resolve, SLOW_DRIVE_MS) })]),
   busy: (id) => drawing !== null && drawing.id === id && drawing.busy(),
   apply: applyClaude,
-  opened: () => open,
+  async opened() {
+    inView = await backend.inView()
+    return inView ? open : null
+  },
   convert: async (rows, old) => (await loadCanvas()).fromSketch(rows, old),
   memory: { load: () => JSON.parse(localStorage.claudeFiles ?? 'null'), save: (table) => { localStorage.claudeFiles = JSON.stringify(table) } },
 })
@@ -428,8 +433,8 @@ function newDiagram(was, now) {
 async function applyClaude(id, change) {
   const before = find(id)
   const isNew = !notes.some((n) => n.id === id)
-  const free = (open === null || open === followed) && !options.open && id !== left && document.visibilityState === 'visible'
-  const follow = claude.follows() && free && !change.archived && change.text !== before.text
+  const free = (open === null || open === followed) && !options.open && id !== left && inView
+  const follow = claude.follows() && free && !change.archived && change.text !== before.text && !onlyTicked(before.text, change.text)
   if (follow && open !== id) {
     drawing?.done()
     if (open !== null) await closeNote()
@@ -527,6 +532,19 @@ function signOut() {
   sync(backend.disconnect())
 }
 
+// ---- starting with Windows ----
+
+const startup = $('startup')
+const startupNote = $('startupNote').textContent
+
+async function setStartup(on) {
+  const problem = await backend.startup.set(on).then(() => null, String)
+  $('startupNote').textContent = problem ?? startupNote
+  $('startupNote').classList.toggle('problem', problem !== null)
+  await paintStartup()
+}
+const paintStartup = async () => startup.setAttribute('aria-checked', await backend.startup.get())
+
 // ---- wiring ----
 
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon)
@@ -570,6 +588,8 @@ menu.addEventListener('click', (e) => {
   render()
   menu.querySelector(view === undefined ? `[data-theme="${theme}"]` : `[data-view="${view}"]`).focus() // applyLook redrew it
 })
+menu.addEventListener('beforetoggle', (e) => { if (e.newState === 'open') paintStartup() }) // Task Manager can change it too
+startup.addEventListener('click', () => setStartup(startup.getAttribute('aria-checked') !== 'true'))
 driveBox.addEventListener('click', (e) => {
   const how = e.target.closest('[data-drive]')?.dataset.drive
   if (how === 'in') signIn()
@@ -581,7 +601,7 @@ addEventListener('keydown', (e) => {
 addEventListener('storage', () => { applyLook(); render() }) // the two halves of the design preview share one look
 systemDark.addEventListener('change', () => { applyLook(); render() })
 addEventListener('focus', () => sync())
-setInterval(() => { if (document.visibilityState === 'visible' || claude.connected()) sync() }, CHECK_EVERY_MS)
+setInterval(sync, CHECK_EVERY_MS) // also while the window is closed, if the app keeps running
 
 applyLook()
 sync()

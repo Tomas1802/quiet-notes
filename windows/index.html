@@ -16,7 +16,7 @@
     <button id="update" hidden></button>
     <button id="claude" data-icon="claude" popovertarget="claudePanel"></button>
     <button id="cloud" data-icon="cloud" popovertarget="drive"></button>
-    <button data-icon="menu" popovertarget="menu" aria-label="Views and themes"></button>
+    <button data-icon="menu" popovertarget="menu" aria-label="Settings"></button>
   </header>
 
   <main id="board">
@@ -51,11 +51,13 @@
   <div id="canvas" hidden></div>
   <dialog id="options" aria-label="Note options"></dialog>
 
-  <aside id="menu" popover aria-label="Views and themes">
+  <aside id="menu" popover aria-label="Settings">
     <h2>View</h2>
     <div class="views" role="radiogroup" aria-label="View"></div>
     <h2>Theme</h2>
     <div class="themes" role="radiogroup" aria-label="Theme"></div>
+    <button id="startup" role="switch" aria-checked="false" aria-describedby="startupNote"><span>Start with Windows</span><i></i></button>
+    <p id="startupNote" class="fine">Notes then keeps running when you close it. Open it again from the icon by the clock.</p>
   </aside>
   <aside id="drive" popover aria-label="Google Drive"></aside>
   <aside id="claudePanel" popover aria-label="Claude"></aside>

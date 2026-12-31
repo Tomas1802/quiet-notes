@@ -131,7 +131,6 @@ export function createClaudeView({ box, button, api, bridge, restore, loaded }) 
 
   return {
     follows,
-    connected: () => state.step === 'on',
     /** Notes down what Claude did: `{ id, what, text, before, change }`. */
     did(entry) {
       log = [{ ...entry, at: Date.now() }, ...log].slice(0, LOG_SIZE)

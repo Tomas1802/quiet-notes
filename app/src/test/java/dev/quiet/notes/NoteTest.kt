@@ -61,7 +61,7 @@ class NoteTest {
     @Test fun `merge keeps the newest version of each note`() {
         val local = listOf(Note(now, now + 10, "local"), Note(now + 1, now + 10, "old"))
         val remote = listOf(Note(now + 2, text = "only remote"), Note(now + 1, now + 20, "new"), Note(now, now + 5, "stale"))
-        assertEquals(listOf("local", "new", "only remote"), merge(local, remote, now).map { it.text })
+        assertEquals(listOf("local", "new", "only remote"), merge(local, remote, emptyList(), now).map { it.text })
     }
 
     /** Moves the note at [from] to [to], and returns the ids as they are shown afterwards. */
@@ -95,16 +95,19 @@ class NoteTest {
         val dragged = Note(now, now + 1, "old text", order = now + 70, moved = now + 9)
         val edited = Note(now, now + 5, "new text", order = now + 30, moved = now + 2)
         val both = listOf(edited.copy(order = now + 70, moved = now + 9))
-        assertEquals(both, merge(listOf(dragged), listOf(edited), now))
-        assertEquals(both, merge(listOf(edited), listOf(dragged), now))
+        assertEquals(both, merge(listOf(dragged), listOf(edited), emptyList(), now))
+        assertEquals(both, merge(listOf(edited), listOf(dragged), emptyList(), now))
     }
 
-    @Test fun `an unsynced local edit wins a tie`() =
-        assertEquals("local", merge(listOf(Note(now, text = "local")), listOf(Note(now, text = "remote")), now).single().text)
+    @Test fun `on a tie both devices pick the same version`() {
+        val (local, remote) = listOf("local", "remote").map { listOf(Note(now, text = it)) }
+        assertEquals("remote", merge(local, remote, emptyList(), now).single().text)
+        assertEquals("remote", merge(remote, local, emptyList(), now).single().text)
+    }
 
     @Test fun `an emptied note stays emptied on other devices, then expires`() {
         val emptied = Note(now, now + 10, "")
-        assertEquals("", merge(listOf(Note(now, text = "text")), listOf(emptied), now).single().text)
-        assertEquals(emptyList<Note>(), merge(listOf(emptied), emptyList(), now + 91 * day))
+        assertEquals("", merge(listOf(Note(now, text = "text")), listOf(emptied), emptyList(), now).single().text)
+        assertEquals(emptyList<Note>(), merge(listOf(emptied), emptyList(), emptyList(), now + 91 * day))
     }
 }

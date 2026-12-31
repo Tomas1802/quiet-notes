@@ -1,11 +1,13 @@
 //! The file format and merge rules. They must match Note.kt in the Android app.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::merge::join;
 
 /// `id` is the creation time. A note with blank text counts as deleted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,16 +38,15 @@ const KEEP_DELETED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 /// Far above any real set of notes; stops a wrongly picked file from exhausting memory.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The newest version of each note wins, and so does its newest place; on a tie `local` does.
-pub fn merge(local: &[Note], remote: &[Note], now: i64) -> Vec<Note> {
-    let mut newest: BTreeMap<i64, Note> = BTreeMap::new();
-    for note in remote.iter().chain(local) {
-        let kept = newest.entry(note.id).or_insert_with(|| note.clone());
-        let Note { order, moved, .. } = *if note.moved >= kept.moved { note } else { &*kept };
-        let text = if note.modified >= kept.modified { note } else { &*kept };
-        *kept = Note { order, moved, ..text.clone() };
+/// The notes of both sides, those on both joined by the rules in merge.rs. `base` is what they had in common last.
+pub fn merge(local: &[Note], remote: &[Note], base: &[Note], now: i64) -> Vec<Note> {
+    let base: HashMap<i64, &Note> = base.iter().map(|n| (n.id, n)).collect();
+    let mut notes: BTreeMap<i64, Note> = remote.iter().map(|n| (n.id, n.clone())).collect();
+    for note in local {
+        let joined = notes.get(&note.id).map(|other| join(note, other, base.get(&note.id).copied()));
+        notes.insert(note.id, joined.unwrap_or_else(|| note.clone()));
     }
-    newest
+    notes
         .into_values()
         .filter(|n| !n.text.trim().is_empty() || n.modified > now - KEEP_DELETED_MS)
         .collect()
@@ -158,8 +159,10 @@ pub mod tests {
     fn merge_keeps_the_newest_version() {
         let local = [note(NOW, NOW + 10, "local"), note(NOW + 1, NOW + 10, "old"), note(NOW + 3, NOW + 3, "tie local")];
         let remote = [note(NOW + 2, NOW + 2, "only remote"), note(NOW + 1, NOW + 20, "new"), note(NOW, NOW + 5, "stale"), note(NOW + 3, NOW + 3, "tie remote")];
-        let texts: Vec<_> = merge(&local, &remote, NOW).into_iter().map(|n| n.text).collect();
-        assert_eq!(texts, ["local", "new", "only remote", "tie local"]);
+        // On a tie both devices have to pick the same one.
+        assert_eq!(merge(&local, &remote, &[], NOW), merge(&remote, &local, &[], NOW));
+        let texts: Vec<_> = merge(&local, &remote, &[], NOW).into_iter().map(|n| n.text).collect();
+        assert_eq!(texts, ["local", "new", "only remote", "tie remote"]);
     }
 
     #[test]
@@ -167,14 +170,14 @@ pub mod tests {
         let dragged = Note { order: NOW + 70, moved: NOW + 9, ..note(NOW, NOW + 1, "old text") };
         let edited = Note { order: NOW + 30, moved: NOW + 2, ..note(NOW, NOW + 5, "new text") };
         let both = [Note { order: NOW + 70, moved: NOW + 9, ..edited.clone() }];
-        assert_eq!(merge(&[dragged.clone()], &[edited.clone()], NOW), both);
-        assert_eq!(merge(&[edited], &[dragged], NOW), both);
+        assert_eq!(merge(&[dragged.clone()], &[edited.clone()], &[], NOW), both);
+        assert_eq!(merge(&[edited], &[dragged], &[], NOW), both);
     }
 
     #[test]
     fn emptied_notes_stay_emptied_then_expire() {
         let emptied = [note(NOW, NOW + 10, "")];
-        assert_eq!(merge(&[note(NOW, NOW, "text")], &emptied, NOW), emptied);
-        assert_eq!(merge(&emptied, &[], NOW + 91 * 24 * 60 * 60 * 1000), []);
+        assert_eq!(merge(&[note(NOW, NOW, "text")], &emptied, &[], NOW), emptied);
+        assert_eq!(merge(&emptied, &[], &[], NOW + 91 * 24 * 60 * 60 * 1000), []);
     }
 }

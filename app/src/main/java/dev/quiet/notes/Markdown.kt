@@ -181,6 +181,17 @@ private fun editLine(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
 fun skipHidden(old: TextFieldValue, new: TextFieldValue): TextFieldValue =
     skipMarker(old, skipDiagrams(old, new)).let { if (isLong(it.text)) it else skipInks(it) }
 
+/** Another device changed the text from [old] to [new]. Where the [caret] belongs now, so typing goes on at the same place. */
+fun caretAfter(caret: Int, old: String, new: String): Int {
+    val start = old.commonPrefixWith(new).length
+    val end = old.drop(start).commonSuffixWith(new.drop(start)).length
+    return when {
+        caret <= start && caret < old.length - end -> caret
+        caret >= old.length - end -> caret + new.length - old.length
+        else -> minOf(caret, new.length - end)
+    }
+}
+
 private fun skipMarker(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
     val caret = new.selection.start
     if (!new.selection.collapsed || isLong(new.text)) return new

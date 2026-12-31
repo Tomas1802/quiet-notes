@@ -23,8 +23,16 @@ async function checkForUpdate(button) {
   }
 }
 
+/** An update starts the app the way it was started before, maybe without a window. But the person is waiting for it. */
+async function showAfterUpdate() {
+  const [version, before] = [await window.__TAURI__.app.getVersion(), localStorage.version]
+  localStorage.version = version
+  if (before && before !== version) backend.reveal()
+}
+
 export function startUpdater(button) {
   if (import.meta.env.DEV) return // the design preview never updates itself
+  showAfterUpdate().catch(console.error)
   button.addEventListener('click', async () => {
     button.disabled = true
     button.textContent = 'Installing…'
@@ -36,6 +44,7 @@ export function startUpdater(button) {
       console.error('update install failed', error)
       button.disabled = false
       button.textContent = 'Update failed. Try again'
+      backend.reveal() // installing had closed the window already
     }
   })
   setTimeout(() => checkForUpdate(button), FIRST_CHECK_DELAY_MS)

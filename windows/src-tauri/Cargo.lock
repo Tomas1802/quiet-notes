@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "quiet-notes"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -2560,6 +2560,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]

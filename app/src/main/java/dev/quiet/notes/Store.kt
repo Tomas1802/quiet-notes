@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "Notes"
 private const val LOCAL_DELAY_MS = 400L
 private const val DRIVE_DELAY_MS = 2_500L
+private const val FRESH_MS = 5_000L
 private const val SAVE_LATER = 1
 
 sealed interface Drive {
@@ -54,13 +55,14 @@ class Store(private val context: Context) {
     private val driveLock = Mutex()
     private val google by lazy { Google(context) }
     private val driveFile = DriveFile()
-    private var seen: Seen? = null
+    @Volatile private var seen: Seen? = null
     @Volatile private var key: Pair<String, String>? = null // with its account, because one's key must never serve another
     private var pending: Job? = null
     private var localFailed = false
 
     var notes by mutableStateOf(load())
         private set
+    private var toldPlan = planNotes(notes)
     var drive by mutableStateOf(if (email == null) Drive.Off else Drive.Saving)
         private set
 
@@ -79,6 +81,15 @@ class Store(private val context: Context) {
         if (new == old) return
         // Always later than the version it replaces, even if another device's clock runs ahead.
         put(new.copy(modified = maxOf(System.currentTimeMillis(), old.modified + 1)))
+    }
+
+    /** For a change from outside, after which Android may stop the app at once. True if it's saved; Drive follows. */
+    suspend fun editNow(id: Long, change: Note.() -> Note): Boolean {
+        edit(id, change)
+        pending?.cancel()
+        saveLocal()
+        flush()
+        return !localFailed
     }
 
     fun move(id: Long, order: Long) {
@@ -103,7 +114,17 @@ class Store(private val context: Context) {
             pending?.cancel()
             scope.launch { saveLocal() }
         }
-        if (email == null || seen?.notes == notes) return
+        if (seen?.notes != notes) syncSurely()
+    }
+
+    /** For the launcher, which asks often. */
+    fun syncSoon() {
+        val last = drive as? Drive.Saved
+        if (last == null || seen?.notes != notes || System.currentTimeMillis() - last.at !in 0..FRESH_MS) syncSurely()
+    }
+
+    private fun syncSurely() {
+        if (email == null) return
         scope.launch { sync() }
         // Android may stop the app before that's done, or the phone may be offline.
         val job = JobInfo.Builder(SAVE_LATER, ComponentName(context, SaveJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
@@ -163,10 +184,9 @@ class Store(private val context: Context) {
     private suspend fun exchange(account: String): Boolean {
         if (drive !is Drive.Failed && seen?.notes != notes) drive = Drive.Saving
         val result = try {
-            val latest = withKey(account) { key ->
-                driveFile.exchange(key, seen, { runBlocking(Dispatchers.Main) { notes } }) { remote -> runBlocking(Dispatchers.Main) { take(remote) } }
+            withKey(account) { key ->
+                agree(account, driveFile.exchange(key, seen, { runBlocking(Dispatchers.Main) { notes } }) { now -> runBlocking(Dispatchers.Main) { take(account, now) } })
             }
-            if (email == account) seen = latest
             Drive.Saved(System.currentTimeMillis(), account)
         } catch (e: CancellationException) {
             throw e
@@ -184,14 +204,21 @@ class Store(private val context: Context) {
     }
 
     /** Merges into the notes as they are now, so typing during the download isn't lost. */
-    private suspend fun take(remote: List<Note>): List<Note> {
-        // ponytail: whole-note last-write-wins; keep both copies if you ever edit one note on two devices at once.
-        val merged = merge(notes, remote, System.currentTimeMillis())
+    private suspend fun take(account: String, now: Seen): List<Note> {
+        val base = seen?.common(now) ?: withContext(Dispatchers.IO) { read(common(now.id)) }
+        val merged = merge(notes, now.notes, base, System.currentTimeMillis())
         if (merged != notes) {
             notes = merged
             saveLocal()
         }
+        // What came in is in the notes here now, even if sending the rest fails. Next time it mustn't look new on both sides.
+        if (merged != now.notes && !localFailed) withContext(Dispatchers.IO) { agree(account, now.copy(sent = merged)) }
         return merged
+    }
+
+    private fun agree(account: String, now: Seen) {
+        if (now.id != seen?.id || now.notes != seen?.notes) write(common(now.id), now.notes)
+        if (email == account) seen = now
     }
 
     /** Keys last about an hour, so a refused one is replaced once before giving up. */
@@ -209,15 +236,11 @@ class Store(private val context: Context) {
     private suspend fun saveLocal() = localLock.withLock {
         val snapshot = notes
         try {
-            withContext(Dispatchers.IO) {
-                val out = file.startWrite()
-                try {
-                    out.write(encode(snapshot))
-                    file.finishWrite(out)
-                } catch (e: IOException) {
-                    file.failWrite(out)
-                    throw e
-                }
+            withContext(Dispatchers.IO) { write(file, snapshot) }
+            val plan = planNotes(snapshot)
+            if (plan != toldPlan) {
+                toldPlan = plan
+                context.contentResolver.notifyChange(PlanProvider.NOTES, null)
             }
             if (localFailed) {
                 localFailed = false
@@ -227,6 +250,30 @@ class Store(private val context: Context) {
             Log.e(TAG, "Local save failed", e)
             localFailed = true
             drive = Drive.Failed("This phone is out of space, so your last change isn't saved yet.")
+        }
+    }
+
+    /**
+     * What this phone and the Drive file [id] had in common last. In a file, because what changed here while offline may
+     * have to wait for the next start of the app.
+     */
+    private fun common(id: String) = AtomicFile(File(context.filesDir, "shared-$id.json.gz"))
+
+    /** Without that file, the newest version of each note simply wins. */
+    private fun read(common: AtomicFile): List<Note> = try {
+        decode(common.readFully())
+    } catch (e: IOException) {
+        emptyList()
+    }
+
+    private fun write(file: AtomicFile, notes: List<Note>) {
+        val out = file.startWrite()
+        try {
+            out.write(encode(notes))
+            file.finishWrite(out)
+        } catch (e: IOException) {
+            file.failWrite(out)
+            throw e
         }
     }
 

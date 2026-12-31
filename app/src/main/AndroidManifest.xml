@@ -19,6 +19,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- For the user's launcher. It checks by itself who is asking. -->
+        <provider
+            android:name=".PlanProvider"
+            android:authorities="dev.quiet.notes.plan"
+            android:exported="true" />
         <service
             android:name=".SaveJob"
             android:exported="false"

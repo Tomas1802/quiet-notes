@@ -15,8 +15,14 @@ class BadKey : IOException("Google refused the key")
 class DriveFull : IOException("Google Drive is full")
 private class Gone : IOException("That file was deleted")
 
-/** The Drive file as this app last read or wrote it. [md5] changes whenever the content does. */
-data class Seen(val id: String, val md5: String, val notes: List<Note>)
+/**
+ * The Drive file as this app last read or wrote it. [md5] changes whenever the content does. [sent] is what this app sent
+ * last: if the answer got lost, the file may hold it after all.
+ */
+data class Seen(val id: String, val md5: String, val notes: List<Note>, val sent: List<Note> = notes) {
+    /** What this device and the file as it is [now] had in common last, or null if this is about another file. */
+    fun common(now: Seen): List<Note>? = if (id != now.id) null else if (now.notes == sent) sent else notes
+}
 
 /**
  * The notes file in someone's Google Drive. It must follow the same rules as google.rs in the Windows app.
@@ -29,16 +35,17 @@ class DriveFile(private val server: String = "https://www.googleapis.com") {
         JSONObject(call(key, "/drive/v3/about?fields=user(emailAddress)").decodeToString()).getJSONObject("user").getString("emailAddress")
 
     /**
-     * Reads the file, hands its notes to [merge], and writes back the answer only if that changed something.
+     * Reads the file, hands it to [merge], and writes back the answer only if that changed something.
      * [local] is what this phone has now, and [seen] what the last call returned.
      */
-    fun exchange(key: String, seen: Seen?, local: () -> List<Note>, merge: (List<Note>) -> List<Note>): Seen {
+    fun exchange(key: String, seen: Seen?, local: () -> List<Note>, merge: (Seen) -> List<Note>): Seen {
         val found = find(key, seen?.id)
         if (seen != null && found == Found(seen.id, seen.md5) && local() == seen.notes) return seen
         val file = found ?: create(key)
         val remote = decode(call(key, "/drive/v3/files/${file.id}?alt=media"))
-        val merged = merge(remote)
-        // ponytail: another device can write between the read and this. It still has its own notes, so its next sync puts them back.
+        val merged = merge(Seen(file.id, file.md5, remote))
+        // ponytail: another device can write between the read and this, a second or so. Its next sync puts back what this
+        // overwrote, except in a note that both changed: there the newest version wins. A file per device would solve that.
         val md5 = if (merged == remote) file.md5 else write(key, file.id, encode(merged)).md5
         return Seen(file.id, md5, merged)
     }

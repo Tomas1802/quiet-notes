@@ -12,6 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
+/** With [LoseAnswers] they arrive, but the connection breaks before the answer. */
+private enum class Uploads { Work, Fail, LoseAnswers }
+
 /** A stand-in for Google Drive: a tiny web server that keeps files in memory. */
 private class FakeDrive {
     private val door = ServerSocket(0)
@@ -20,6 +23,7 @@ private class FakeDrive {
     @Volatile var transfers = 0
     @Volatile var shown = Int.MAX_VALUE // how many files a search shows
     @Volatile var failure: Pair<Int, String>? = null
+    @Volatile var uploads = Uploads.Work
 
     init { thread(isDaemon = true) { while (true) door.accept().use(::serve) } }
 
@@ -49,8 +53,8 @@ private class FakeDrive {
             id != null && id >= files.size -> 404 to ByteArray(0)
             id != null && method == "PATCH" -> {
                 transfers++
-                files = files.mapIndexed { i, old -> if (i == id) body else old }
-                good(row(id))
+                if (uploads != Uploads.Fail) files = files.mapIndexed { i, old -> if (i == id) body else old }
+                if (uploads == Uploads.Work) good(row(id)) else 503 to ByteArray(0)
             }
             id != null && "alt=media" in address -> { transfers++; 200 to files[id] }
             id != null -> good(row(id))
@@ -68,7 +72,11 @@ private class Device(drive: FakeDrive, var notes: List<Note> = emptyList()) {
     val texts get() = notes.map { it.text }
 
     fun sync(key: String = "key") {
-        seen = file.exchange(key, seen, { notes }) { remote -> merge(notes, remote, NOW).also { notes = it } }
+        seen = file.exchange(key, seen, { notes }) { now ->
+            notes = merge(notes, now.notes, seen?.common(now).orEmpty(), NOW)
+            seen = now.copy(sent = notes)
+            notes
+        }
     }
 }
 
@@ -97,6 +105,44 @@ class DriveFileTest {
         val before = drive.transfers
         repeat(3) { phone.sync() }
         assertEquals(before, drive.transfers)
+    }
+
+    private fun Device.write(time: Long, text: String) { notes = listOf(Note(NOW, NOW + time, text)) }
+
+    @Test fun `what came in is not new again after a failed upload`() {
+        for (edited in listOf("- [ ] milk\n- [ ] eggs\n- [x] tea", "- [ ] milk\n- [ ] eggs")) {
+            val drive = FakeDrive()
+            val (phone, pc) = List(2) { Device(drive) }
+            phone.write(0, "- [ ] milk")
+            phone.sync()
+            pc.sync()
+            pc.write(10, "- [ ] milk\n- [ ] tea")
+            pc.sync()
+            phone.write(20, "- [ ] milk\n- [ ] eggs")
+            drive.uploads = Uploads.Fail
+            assertThrows(java.io.IOException::class.java) { phone.sync() }
+            assertEquals(listOf("- [ ] milk\n- [ ] tea\n- [ ] eggs"), phone.texts)
+            phone.write(30, edited)
+            drive.uploads = Uploads.Work
+            phone.sync()
+            pc.sync()
+            assertEquals(listOf(edited), phone.texts)
+            assertEquals(listOf(edited), pc.texts)
+        }
+    }
+
+    @Test fun `unticking counts when the tick arrived without an answer`() {
+        val phone = Device(drive)
+        phone.write(0, "- [ ] milk")
+        phone.sync()
+        drive.uploads = Uploads.LoseAnswers
+        phone.write(10, "- [x] milk")
+        assertThrows(java.io.IOException::class.java) { phone.sync() }
+        drive.uploads = Uploads.Work
+        phone.write(20, "- [ ] milk")
+        phone.sync()
+        assertEquals(listOf("- [ ] milk"), phone.texts)
+        assertEquals(listOf("- [ ] milk"), decode(drive.files.single()).map { it.text })
     }
 
     @Test fun `two files become one`() {

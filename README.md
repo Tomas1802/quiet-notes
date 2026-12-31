@@ -17,6 +17,7 @@
 - **11 themes**, light and dark, or follow the system.
 - **Hold a note** (or right-click it) to pin, archive or delete it, or to change its look.
 - **Saves by itself**, on the device first and then to Drive.
+- **Can start with Windows** and stay out of the way: closing the window then leaves it by the clock, still in step.
 - **No server and no tracking.** Your notes go straight to your own Google Drive, and only if you sign in.
 
 ![A note open in the Windows app, with the font picker](docs/screenshots/editor.png)
@@ -44,13 +45,16 @@ and run it. No admin rights needed. New versions download in the background, and
 Tap the cloud in each app, choose **Sign in with Google**, and use the same account in both. That's all: they share one small file in
 your Google Drive and look for changes every few seconds while they're open.
 
-The apps can only open the file they made, nothing else in your Drive ([privacy](PRIVACY.md)). When a note was changed in both places, the newest edit wins.
+The apps can only open the file they made, nothing else in your Drive ([privacy](PRIVACY.md)). When a note was changed in both places, both
+changes are kept, line by line. The newest one wins where they touched the same line.
 
 ## Connect Claude
 
 On Windows, click the speech bubble, then **Look for Claude**, and choose the folder where your Claude Code session runs. In that
 session, type `/quiet-notes` and what you want, such as "draw how our login works in a new note". Every change shows up as it
 happens, and you can undo each one.
+
+This only works while Notes is running. To keep it running without its window, turn on **Start with Windows** in the menu.
 
 The app puts two things in that folder: a skill that teaches Claude the app (`.claude/skills/quiet-notes`), and a copy of every note
 that isn't archived (`notes-live`). Both hide themselves from git, and **Disconnect** removes them. Claude can't delete notes. What it
@@ -69,10 +73,15 @@ Times are in milliseconds. A row with empty text is a deleted note, kept for 90 
 A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`. So are colored words:
 `{red:like these}`.
 
+## A plan on the launcher
+
+On Android, a launcher can show and tick the pinned notes titled `Tasks`, `Habits` and `Goals`, and no others. Only an app signed with
+the same key as Notes gets in, so this is for your own builds. `PlanProvider.kt` says how to ask.
+
 ## Development
 
 The Android app is Kotlin and Jetpack Compose. The Windows app, in `windows/`, is Rust ([Tauri](https://tauri.app)) with plain
-JavaScript and CodeMirror. Both apps test that they can read a file written by the other (`shared/`).
+JavaScript and CodeMirror. Both apps test that they can read a file written by the other, and that they join changes the same way (`shared/`).
 
 The diagram canvas is one web page that both apps share, so the Android build needs Node and `npm install` in `windows/` too.
 

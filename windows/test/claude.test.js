@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { compact, createBridge, fileName, fromFile, mergeTexts, toFile } from '../src/claude.js'
+import { compact, createBridge, fileName, fromFile, mergeTexts, onlyTicked, toFile } from '../src/claude.js'
 import { pack } from '../src/diagram.js'
 import { between, checkSketch, lanes, toSketch } from '../src/sketch.js'
 
@@ -54,6 +54,14 @@ test('edits by both are joined, unless they touch', () => {
   assert.equal(mergeTexts('one two three', 'one two THREE', 'zero one two three'), 'zero one two THREE')
   assert.equal(mergeTexts('one two', 'one 2', 'one deux'), null)
   assert.equal(mergeTexts('same', 'same', 'mine'), 'mine')
+})
+
+test('a ticked box is told apart from other changes', () => {
+  const list = '# Today\n- [ ] milk\n  * [x] eggs\nsee [ ] here'
+  assert.equal(onlyTicked(list, list.replace('[ ] milk', '[x] milk').replace('[x] eggs', '[ ] eggs')), true)
+  assert.equal(onlyTicked(list, list.replace('milk', 'oat milk')), false)
+  assert.equal(onlyTicked(list, list.replace('see [ ]', 'see [x]')), false)
+  assert.equal(onlyTicked(list, list), false)
 })
 
 test('file names are readable and never clash', () => {

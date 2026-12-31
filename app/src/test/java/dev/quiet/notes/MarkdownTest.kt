@@ -119,4 +119,16 @@ class MarkdownTest {
         assertEquals("right half of the box", "- [x] a\n- [x] b", toggleTask(text, 5))
         assertNull(toggleTask(text, 6))
     }
+
+    @Test fun `the caret stays at its words when another device changes the text`() {
+        fun after(old: String, new: String) = caretAfter(old.indexOf('|'), old.replace("|", ""), new.replace("|", "")).let { new.replace("|", "").run { take(it) + "|" + drop(it) } }
+        for ((old, new) in listOf(
+            "# Shop\n- [ ] eggs|" to "# Shop\n- [ ] tea\n- [ ] eggs|", // added above
+            "# Shop\n- [ ] eggs|\n- [ ] ham" to "# Shop\n- [ ] eggs|\n- [x] ham", // ticked below
+            "# Shop\n- [ ] tea\n- [ ] eg|gs" to "# Shop\n- [ ] eg|gs", // removed above
+            "|" to "new|",
+            "all of i|t" to "|",
+        )) assertEquals(new, after(old, new))
+        assertTrue("rewritten right here", caretAfter(6, "one two three", "one four") in 0..8)
+    }
 }

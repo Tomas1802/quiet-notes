@@ -12,6 +12,9 @@ and is kept on your device together with the sign-in.
 **Claude.** Only if you connect Claude Code on Windows, a copy of your notes goes to the folder you choose, and what Claude reads there
 is sent to Anthropic.
 
+**A launcher.** On Android, an app signed with the same key as Notes can read and tick your pinned notes titled Tasks, Habits and
+Goals. No other app gets in, and no other note is shared.
+
 **Updates.** The Windows app asks GitHub whether there is a new version.
 
 **Leaving.** **Sign out** in an app makes it forget your account. To take back the permission everywhere, remove Quiet Notes in your
