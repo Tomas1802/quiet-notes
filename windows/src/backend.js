@@ -39,7 +39,7 @@ function sampleBackend() {
   const hour = 3_600_000
   const note = (hoursAgo, text, look = {}) => {
     const at = Date.now() - Math.round(hoursAgo * hour)
-    return { id: at - 7 * hoursAgo, modified: at, text, font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false, ...look }
+    return { id: at, modified: at, order: at, moved: 0, text, font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false, ...look }
   }
   const notes = [
     note(30, "# Reading list\n1. The Left Hand of Darkness\n2. Piranesi\n3. A Psalm for the Wild-Built\n\n> Start with **Piranesi**, it's short.", { font: 1, color: 1, pinned: true }),

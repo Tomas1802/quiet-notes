@@ -3,8 +3,11 @@ package dev.quiet.notes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,7 +27,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,10 +46,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyStaggeredGridState
 
 enum class Sheet { None, Menu, Drive }
 
@@ -64,8 +79,9 @@ fun Home(
 ) {
     val shown = remember(store.notes, archive) {
         store.notes.filter { it.archived == archive && it.text.isNotBlank() }
-            .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.modified })
+            .sortedWith(compareByDescending<Note> { it.pinned }.then(ByOrder))
     }
+    var moving by remember { mutableStateOf<List<Note>?>(null) } // how they stand while one is being dragged
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
     var held by rememberSaveable { mutableStateOf<Long?>(null) } // the note whose options are open
     // Out here, so Google's answer still arrives when the sheet was closed meanwhile.
@@ -73,39 +89,84 @@ fun Home(
     val view = settings.arrangement
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = LocalLayoutDirection.current
+    val bottom = PEEK + safe.calculateBottomPadding()
+    val latest by rememberUpdatedState(shown)
+    val sorter = rememberReorderableLazyStaggeredGridState(scroll, PaddingValues(top = safe.calculateTopPadding(), bottom = bottom)) { from, to ->
+        moving = (moving ?: latest).moved(from.key, to.key)
+    }
+    val away by animateDpAsState(if (sorter.isAnyItemDragging) bottom + 40.dp else 0.dp, label = "blank page")
+    val haptics = LocalHapticFeedback.current
+    var still by remember { mutableStateOf(true) } // the finger hasn't moved since it came down
+
+    /** Saves the place that the note has in [cards]. */
+    fun keep(cards: List<Note>, id: Long) {
+        val shelf = cards.filter { it.pinned == cards.first { note -> note.id == id }.pinned }
+        for ((note, order) in reorder(shelf, shelf.indexOfFirst { it.id == id }, System.currentTimeMillis())) store.move(note, order)
+    }
+    /** For screen readers, which can't drag. */
+    fun step(note: Note, by: Int): Boolean {
+        val to = shown.getOrNull(shown.indexOf(note) + by) ?: return false
+        val cards = shown.moved(note.id, to.id)
+        if (cards == shown) return false
+        keep(cards, note.id)
+        return true
+    }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalStaggeredGrid(
-            columns = if (view == Arrangement.Board) StaggeredGridCells.Adaptive(150.dp) else StaggeredGridCells.Fixed(1),
+            columns = if (view == Arrangement.Grid) StaggeredGridCells.Adaptive(150.dp) else StaggeredGridCells.Fixed(1),
             state = scroll,
-            modifier = Modifier.fillMaxSize(),
+            // Watched from out here, because a dragged card moves along with the finger.
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitEachGesture {
+                    val start = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial).position
+                    still = true
+                    do {
+                        val finger = awaitPointerEvent(PointerEventPass.Initial).changes.first()
+                        if ((finger.position - start).getDistance() > viewConfiguration.touchSlop) still = false
+                    } while (finger.pressed)
+                }
+            },
             contentPadding = PaddingValues(
                 start = 16.dp + safe.calculateLeftPadding(direction),
                 end = 16.dp + safe.calculateRightPadding(direction),
                 top = 12.dp + safe.calculateTopPadding(),
-                bottom = PEEK + 28.dp + safe.calculateBottomPadding(),
+                bottom = bottom + 28.dp,
             ),
-            verticalItemSpacing = when (view) {
-                Arrangement.Lines -> 4.dp
-                Arrangement.Pile -> 0.dp
-                else -> 10.dp
-            },
+            verticalItemSpacing = 10.dp,
             horizontalArrangement = spacedBy(10.dp),
         ) {
             item(key = "header", span = StaggeredGridItemSpan.FullLine) { Header(store.drive, archive, onArchive) { sheet = it } }
             if (shown.isEmpty()) item(key = "empty", span = StaggeredGridItemSpan.FullLine) { Empty(archive) }
-            itemsIndexed(
-                shown,
-                key = { _, note -> note.id },
-                // On the board, pinned notes take the full width, so they need no section label.
-                span = { _, note -> if (note.pinned) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane },
-            ) { i, note ->
-                NoteItem(note, view, last = i == shown.lastIndex, Modifier.animateItem(), cardModifier(note.id), onHold = { held = note.id }) { onOpen(note.id) }
+            val (pinned, others) = (moving ?: shown).partition { it.pinned }
+            for ((title, cards) in listOf("Pinned" to pinned, "Others" to others)) {
+                if (pinned.isNotEmpty() && cards.isNotEmpty()) item(key = title, span = StaggeredGridItemSpan.FullLine) { Shelf(title) }
+                items(cards, key = { it.id }) { note ->
+                    ReorderableItem(sorter, note.id) { lifted ->
+                        Card(
+                            note, view, (if (lifted) Modifier.rotate(1.5f).shadow(12.dp, NoteShape) else Modifier).then(cardModifier(note.id)),
+                            Modifier.clickable(onClickLabel = "Open") { onOpen(note.id) }.semantics {
+                                onLongClick("Show options") { held = note.id; true }
+                                customActions = listOf(
+                                    CustomAccessibilityAction("Move up") { step(note, -1) }, CustomAccessibilityAction("Move down") { step(note, 1) },
+                                )
+                            }.longPressDraggableHandle(
+                                onDragStarted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragStopped = {
+                                    // The library may still hold an older [note] here, so only its id counts.
+                                    moving?.let { keep(it, note.id) }
+                                    moving = null
+                                    if (still) held = note.id
+                                },
+                            ),
+                        )
+                    }
+                }
             }
         }
         if (!archive) {
             NextPage(
                 store.find(next), onClick = { onOpen(next) },
-                Modifier.align(Alignment.BottomCenter).then(cardModifier(next)).height(PEEK + safe.calculateBottomPadding()),
+                Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, away.roundToPx()) }.then(cardModifier(next)).height(bottom),
             )
         }
     }
@@ -118,6 +179,18 @@ fun Home(
     }
     held?.let { NoteSheet(store, it) { held = null } }
 }
+
+/** The cards once [card] took the place of [other]. Pinned notes stay with the pinned ones. */
+private fun List<Note>.moved(card: Any, other: Any): List<Note> {
+    val from = indexOfFirst { it.id == card }
+    val to = indexOfFirst { it.id == other }
+    if (from < 0 || to < 0 || this[from].pinned != this[to].pinned) return this
+    return toMutableList().apply { add(to, removeAt(from)) }
+}
+
+@Composable
+private fun Shelf(title: String) =
+    Text(title, Modifier.padding(start = 6.dp, top = 4.dp), style = NoteFonts[0].style(15f, MaterialTheme.colorScheme.onSurfaceVariant))
 
 @Composable
 private fun Header(drive: Drive, archive: Boolean, onArchive: (Boolean) -> Unit, onSheet: (Sheet) -> Unit) {

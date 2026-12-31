@@ -46,10 +46,8 @@ export const themes = [
   theme('Forest', true, '#12211A', '#1F332A', '#E3EEE6', '#9FB6A8', '#A5D88F'),
 ]
 export const views = [
-  { id: 'board', name: 'Board', icon: 'dashboard' },
-  { id: 'pages', name: 'Pages', icon: 'view_agenda' },
-  { id: 'lines', name: 'Lines', icon: 'reorder' },
-  { id: 'pile', name: 'Pile', icon: 'stacks' },
+  { id: 'grid', name: 'Grid', icon: 'dashboard' },
+  { id: 'list', name: 'List', icon: 'view_agenda' },
 ]
 
 /** Inline style for a note. Unknown fonts and colors fall back to the first, as on the phone. */

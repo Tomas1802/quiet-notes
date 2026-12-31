@@ -79,19 +79,17 @@ private fun Notes(store: Store, settings: Settings) {
     SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         AnimatedContent(open, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { id ->
             @Composable
-            fun Modifier.grows(note: Long, onTop: Boolean = true) = sharedBounds(
+            fun Modifier.grows(note: Long) = sharedBounds(
                 rememberSharedContentState(note),
                 this@AnimatedContent,
                 // Top-aligned, so the first line stays put while the paper grows.
                 resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
-                renderInOverlayDuringTransition = onTop,
                 clipInOverlayDuringTransition = OverlayClip(NoteShape),
             )
             if (id == null) {
                 Home(
                     store, settings, next, archive, { archive = it }, scroll, onOpen = { open = it },
-                    // A sheet in the pile stays under its neighbours while it moves.
-                    cardModifier = { Modifier.grows(it, onTop = it == next || settings.arrangement != Arrangement.Pile) },
+                    cardModifier = { Modifier.grows(it) },
                 )
             } else {
                 Editor(store, id, onClose = { open = null }, Modifier.grows(id))

@@ -7,10 +7,8 @@ import androidx.compose.runtime.setValue
 
 /** How notes are laid out on the home screen. */
 enum class Arrangement(val label: String, val icon: Int) {
-    Board("Board", R.drawable.ic_dashboard),
-    Pages("Pages", R.drawable.ic_view_agenda),
-    Lines("Lines", R.drawable.ic_reorder),
-    Pile("Pile", R.drawable.ic_stacks),
+    Grid("Grid", R.drawable.ic_dashboard),
+    List("List", R.drawable.ic_view_agenda),
 }
 
 class Settings(context: Context) {
@@ -19,7 +17,7 @@ class Settings(context: Context) {
     /** Null follows the phone's light or dark mode. */
     var theme by mutableStateOf(NoteThemes.find { it.name == prefs.getString("theme", null) })
         private set
-    var arrangement by mutableStateOf(Arrangement.entries.find { it.name == prefs.getString("view", null) } ?: Arrangement.Board)
+    var arrangement by mutableStateOf(Arrangement.entries.find { it.name == prefs.getString("view", null) } ?: Arrangement.Grid)
         private set
 
     fun use(choice: NoteTheme?) {

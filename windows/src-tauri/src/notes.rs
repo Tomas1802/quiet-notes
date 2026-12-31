@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// `id` is the creation time. A note with blank text counts as deleted.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +20,10 @@ pub struct Note {
     pub justified: bool,
     /// Read page by page instead of scrolling.
     pub paged: bool,
+    /// Notes with a higher number come first. A note keeps its creation time until someone moves it.
+    pub order: i64,
+    /// When it was last given a place. Apart from `modified`, so moving a note never beats newer text from another device.
+    pub moved: i64,
 }
 
 impl Note {
@@ -32,27 +36,32 @@ const KEEP_DELETED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 /// Far above any real set of notes; stops a wrongly picked file from exhausting memory.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The newest version of each note wins; on a tie `local` does.
+/// The newest version of each note wins, and so does its newest place; on a tie `local` does.
 pub fn merge(local: &[Note], remote: &[Note], now: i64) -> Vec<Note> {
-    let mut newest: BTreeMap<i64, &Note> = BTreeMap::new();
+    let mut newest: BTreeMap<i64, Note> = BTreeMap::new();
     for note in remote.iter().chain(local) {
-        let kept = newest.entry(note.id).or_insert(note);
-        if note.modified >= kept.modified {
-            *kept = note;
-        }
+        let kept = newest.entry(note.id).or_insert_with(|| note.clone());
+        let Note { order, moved, .. } = *if note.moved >= kept.moved { note } else { &*kept };
+        let text = if note.modified >= kept.modified { note } else { &*kept };
+        *kept = Note { order, moved, ..text.clone() };
     }
     newest
         .into_values()
         .filter(|n| !n.text.trim().is_empty() || n.modified > now - KEEP_DELETED_MS)
-        .cloned()
         .collect()
 }
 
-/// One gzipped JSON row per note: [id, modified - id, flags, font, color, text].
+/// One gzipped JSON row per note: [id, modified - id, flags, font, color, text], plus order - id and moved - id if it was moved.
 pub fn encode(notes: &[Note]) -> io::Result<Vec<u8>> {
     let rows: Vec<_> = notes
         .iter()
-        .map(|n| (n.id, n.modified.saturating_sub(n.id), n.flags(), n.font, n.color, &n.text))
+        .map(|n| {
+            let mut row = vec![json!(n.id), json!(n.modified.saturating_sub(n.id)), json!(n.flags()), json!(n.font), json!(n.color), json!(n.text)];
+            if n.moved != 0 {
+                row.extend([json!(n.order.saturating_sub(n.id)), json!(n.moved.saturating_sub(n.id))]);
+            }
+            row
+        })
         .collect();
     let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
     gzip.write_all(&serde_json::to_vec(&rows)?)?;
@@ -74,6 +83,7 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Note>> {
         .map(|row| {
             let number = |i: usize| row.get(i)?.as_i64();
             let (id, flags) = (number(0)?, number(2)?);
+            let (order, moved) = if row.len() > 7 { (id.saturating_add(number(6)?), id.saturating_add(number(7)?)) } else { (id, 0) };
             Some(Note {
                 id,
                 modified: id.saturating_add(number(1)?),
@@ -84,6 +94,8 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Note>> {
                 archived: flags & 2 != 0,
                 justified: flags & 4 != 0,
                 paged: flags & 8 != 0,
+                order,
+                moved,
             })
         })
         .collect()
@@ -96,7 +108,7 @@ pub mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     pub fn note(id: i64, modified: i64, text: &str) -> Note {
-        Note { id, modified, text: text.into(), font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false }
+        Note { id, modified, text: text.into(), font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false, order: id, moved: 0 }
     }
 
     /// The same notes as in SharedFormatTest.kt.
@@ -106,6 +118,7 @@ pub mod tests {
             Note { archived: true, ..note(NOW + 1, NOW + 9, "b") },
             note(NOW + 2, NOW + 2, ""),
             Note { justified: true, paged: true, ..note(NOW + 3, NOW + 4, "{red:one} two") },
+            Note { order: NOW - 7, moved: NOW + 6, ..note(NOW + 4, NOW + 4, "moved") },
         ]
     }
 
@@ -147,6 +160,15 @@ pub mod tests {
         let remote = [note(NOW + 2, NOW + 2, "only remote"), note(NOW + 1, NOW + 20, "new"), note(NOW, NOW + 5, "stale"), note(NOW + 3, NOW + 3, "tie remote")];
         let texts: Vec<_> = merge(&local, &remote, NOW).into_iter().map(|n| n.text).collect();
         assert_eq!(texts, ["local", "new", "only remote", "tie local"]);
+    }
+
+    #[test]
+    fn moving_a_note_keeps_newer_text_from_another_device() {
+        let dragged = Note { order: NOW + 70, moved: NOW + 9, ..note(NOW, NOW + 1, "old text") };
+        let edited = Note { order: NOW + 30, moved: NOW + 2, ..note(NOW, NOW + 5, "new text") };
+        let both = [Note { order: NOW + 70, moved: NOW + 9, ..edited.clone() }];
+        assert_eq!(merge(&[dragged.clone()], &[edited.clone()], NOW), both);
+        assert_eq!(merge(&[edited], &[dragged], NOW), both);
     }
 
     #[test]

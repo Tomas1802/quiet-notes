@@ -13,7 +13,7 @@
 - **A font and a color for each note:** 14 fonts and 7 paper colors, plus 6 colors for single words and justified text.
 - **Long notes read like a book:** choose to scroll a note or to turn its pages.
 - **Work with Claude:** connect [Claude Code](https://claude.com/claude-code) on Windows and watch it write and draw in your notes.
-- **Four ways to look at your notes:** board, pages, lines or a pile.
+- **A grid or a list** of boxes, each with the start of a note. Drag them into the order you like, and both devices show it.
 - **11 themes**, light and dark, or follow the system.
 - **Hold a note** (or right-click it) to pin, archive or delete it, or to change its look.
 - **Saves by itself**, on the device first and then to Drive.
@@ -24,9 +24,9 @@
 ![A note with a diagram in the Windows app](docs/screenshots/diagram.png)
 
 <p>
-  <img src="docs/screenshots/phone-light.png" width="240" alt="The Android app in the board view" />
-  <img src="docs/screenshots/phone-pages.png" width="240" alt="The Android app in the pages view with a pink theme" />
-  <img src="docs/screenshots/phone-dark.png" width="240" alt="The Android app in the board view with a black theme" />
+  <img src="docs/screenshots/phone-light.png" width="240" alt="The Android app with notes in a grid" />
+  <img src="docs/screenshots/phone-list.png" width="240" alt="The Android app with notes in a list and a pink theme" />
+  <img src="docs/screenshots/phone-dark.png" width="240" alt="The Android app with notes in a grid and a black theme" />
 </p>
 
 ## Install
@@ -61,6 +61,9 @@ reads is sent to Anthropic.
 `Quiet Notes.json.gz` is a gzipped JSON list with one row per note, so any unzip tool opens it:
 
 `[created, changed - created, pinned + 2 * archived + 4 * justified + 8 * pages, font, color, "text"]`
+
+A note that was moved has two more: `place - created, moved - created`. Notes with a higher place come first, and an unmoved note's place is
+when it was created.
 
 Times are in milliseconds. A row with empty text is a deleted note, kept for 90 days so other devices hear about it.
 A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`. So are colored words:

@@ -78,8 +78,16 @@ class Store(private val context: Context) {
         val new = old.change()
         if (new == old) return
         // Always later than the version it replaces, even if another device's clock runs ahead.
-        val stamped = new.copy(modified = maxOf(System.currentTimeMillis(), old.modified + 1))
-        notes = notes.filter { it.id != id } + stamped
+        put(new.copy(modified = maxOf(System.currentTimeMillis(), old.modified + 1)))
+    }
+
+    fun move(id: Long, order: Long) {
+        val old = find(id)
+        put(old.copy(order = order, moved = maxOf(System.currentTimeMillis(), old.moved + 1)))
+    }
+
+    private fun put(note: Note) {
+        notes = notes.filter { it.id != note.id } + note
         pending?.cancel()
         pending = scope.launch {
             delay(LOCAL_DELAY_MS)

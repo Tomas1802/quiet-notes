@@ -22,6 +22,10 @@ data class Note(
     val justified: Boolean = false,
     /** Read page by page instead of scrolling. */
     val paged: Boolean = false,
+    /** Notes with a higher number come first. A note keeps its creation time until someone moves it. */
+    val order: Long = id,
+    /** When it was last given a place. Apart from [modified], so moving a note never beats newer text from another device. */
+    val moved: Long = 0,
 ) {
     val flags get() = (if (pinned) 1 else 0) + (if (archived) 2 else 0) + (if (justified) 4 else 0) + (if (paged) 8 else 0)
 }
@@ -34,18 +38,48 @@ private const val KEEP_DELETED_MS = 90L * 24 * 60 * 60 * 1000
 /** Far above any real set of notes; stops a wrongly picked video or a zip bomb from exhausting memory. */
 private const val MAX_BYTES = 32 * 1024 * 1024
 
-/** The newest version of each note wins; on a tie [local] does. */
+/** The newest version of each note wins, and so does its newest place; on a tie [local] does. */
 fun merge(local: List<Note>, remote: List<Note>, now: Long): List<Note> =
     (remote + local).groupBy { it.id }.values
-        .map { versions -> versions.reduce { a, b -> if (b.modified >= a.modified) b else a } }
+        .map { versions ->
+            versions.reduce { a, b ->
+                val place = if (b.moved >= a.moved) b else a
+                (if (b.modified >= a.modified) b else a).copy(order = place.order, moved = place.moved)
+            }
+        }
         .filter { it.text.isNotBlank() || it.modified > now - KEEP_DELETED_MS }
         .sortedBy { it.id }
 
-/** One gzipped JSON row per note: [id, modified - id, flags, font, color, text]. Any unzip tool opens it. */
+val ByOrder = compareByDescending<Note> { it.order }.thenByDescending { it.id }
+
+private const val ROOM_MS = 60_000L
+
+/**
+ * New (id, order) pairs once the note at [at] was moved there. [notes] are in the order they are shown.
+ * The notes below only give way when there is no number left in between. Must match order.js in the Windows app.
+ */
+fun reorder(notes: List<Note>, at: Int, now: Long): List<Pair<Long, Long>> {
+    val above = notes.getOrNull(at - 1)?.order
+    val below = notes.getOrNull(at + 1)?.order
+    var order = when {
+        above == null -> maxOf(now, (below ?: 0) + 1)
+        below == null -> above - ROOM_MS
+        else -> minOf(above - 1, (above + below).floorDiv(2))
+    }
+    val changes = mutableListOf(notes[at].id to order)
+    for (note in notes.drop(at + 1)) {
+        if (note.order < order) break
+        changes += note.id to --order
+    }
+    return changes
+}
+
+/** One gzipped JSON row per note: [id, modified - id, flags, font, color, text], plus order - id and moved - id if it was moved. Any unzip tool opens it. */
 fun encode(notes: List<Note>): ByteArray {
     val rows = JSONArray()
     for (n in notes) {
-        rows.put(JSONArray().put(n.id).put(n.modified - n.id).put(n.flags).put(n.font).put(n.color).put(n.text))
+        val row = JSONArray().put(n.id).put(n.modified - n.id).put(n.flags).put(n.font).put(n.color).put(n.text)
+        rows.put(if (n.moved == 0L) row else row.put(n.order - n.id).put(n.moved - n.id))
     }
     val out = ByteArrayOutputStream()
     val gzip = object : GZIPOutputStream(out) {
@@ -74,9 +108,11 @@ fun decode(bytes: ByteArray): List<Note> {
             val row = rows.getJSONArray(i)
             val id = row.getLong(0)
             val flags = row.getInt(2)
+            val moved = row.length() > 7
             Note(
                 id, id + row.getLong(1), row.getString(5), row.getInt(3), row.getInt(4),
                 pinned = flags and 1 != 0, archived = flags and 2 != 0, justified = flags and 4 != 0, paged = flags and 8 != 0,
+                order = if (moved) id + row.getLong(6) else id, moved = if (moved) id + row.getLong(7) else 0,
             )
         }
     } catch (e: IOException) {

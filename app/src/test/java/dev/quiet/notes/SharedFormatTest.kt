@@ -14,6 +14,7 @@ class SharedFormatTest {
         Note(now + 1, now + 9, "b", archived = true),
         Note(now + 2),
         Note(now + 3, now + 4, "{red:one} two", justified = true, paged = true),
+        Note(now + 4, text = "moved", order = now - 7, moved = now + 6),
     )
 
     @Test fun `reads what both apps write`() {

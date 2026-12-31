@@ -1,3 +1,4 @@
+import Sortable from 'sortablejs'
 import './style.css'
 import { backend } from './backend.js'
 import { createBridge, mergeTexts } from './claude.js'
@@ -7,6 +8,7 @@ import { createEditor } from './editor.js'
 import { icon } from './icons.js'
 import { colors, defaultFont, fontOrder, fonts, inks, noteStyle, themes, views } from './look.js'
 import { escape, firstLine, pageHtml, preview } from './markdown.js'
+import { byOrder, newest, reorder } from './order.js'
 import { createReader } from './reader.js'
 import { startUpdater } from './updater.js'
 
@@ -19,6 +21,7 @@ const HOLD_SLACK_PX = 8
 
 const $ = (id) => document.getElementById(id)
 const [board, next, page, panel, canvas, options, menu, driveBox] = ['board', 'next', 'page', 'panel', 'canvas', 'options', 'menu', 'drive'].map($)
+const shelves = [...board.querySelectorAll('section')] // the pinned notes, then the others
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 let notes = []
@@ -31,6 +34,7 @@ let held = null // id of the note whose options are open
 let drawing = null // the open canvas: which note and diagram it shows, and how to play or close it
 let followed = null // id of the note that opened by itself, to show Claude's work
 let left = null // id of a followed note that the person closed
+let pressed = false // a card is held or dragged, so the board must stay as it is
 let glowing = new Map() // until when each card shows that Claude changed it
 let drawn = ''
 let drawnDrive = ''
@@ -49,19 +53,23 @@ const reader = createReader($('reader'), {
 /** A note that doesn't exist yet starts out blank. */
 function find(id) {
   return notes.find((n) => n.id === id)
-    ?? { id, modified: id, text: '', font: defaultFont, color: 0, pinned: false, archived: false, justified: false, paged: false }
+    ?? { id, modified: id, order: id, moved: 0, text: '', font: defaultFont, color: 0, pinned: false, archived: false, justified: false, paged: false }
 }
 
 function edit(id, change) {
   const old = find(id)
   // Always later than the version it replaces, even if another device's clock runs ahead.
   const note = { ...old, ...change, modified: Math.max(Date.now(), old.modified + 1) }
-  notes = [...notes.filter((n) => n.id !== id), note]
-  backend.put(note).catch(failed)
-  syncSoon()
+  put(note)
   if (id === open) paintPage()
   if (id === held) { paintOptions(); render() }
   return note.modified
+}
+
+function put(note) {
+  notes = [...notes.filter((n) => n.id !== note.id), note]
+  backend.put(note).catch(failed)
+  syncSoon()
 }
 
 let timer
@@ -82,7 +90,7 @@ async function sync(request = backend.sync()) {
     const latest = await request
     // Keep anything typed while the request was on its way.
     const mine = new Map(notes.map((n) => [n.id, n]))
-    const incoming = latest.notes.map((n) => (mine.get(n.id)?.modified > n.modified ? mine.get(n.id) : n))
+    const incoming = latest.notes.map((n) => newest(mine.get(n.id), n))
     const known = new Set(incoming.map((n) => n.id))
     notes = [...incoming, ...notes.filter((n) => !known.has(n.id))]
     markLoaded()
@@ -97,54 +105,90 @@ async function sync(request = backend.sync()) {
 
 // ---- home ----
 
-const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-
 function card(note) {
   const pin = note.pinned ? `<span class="pinned" role="img" aria-label="Pinned">${icon('pin_filled')}</span>` : ''
-  const body = settings.view === 'lines'
-    ? `<span class="text">${firstLine(note.text)}</span>${pin}<time>${date.format(note.modified)}</time>`
-    : `<span class="text">${preview(note.text, settings.view === 'pages' ? 2000 : 600)}</span>${pin}`
-  const [diagram] = settings.view === 'lines' ? [] : findDiagrams(note.text)
+  const [diagram] = findDiagrams(note.text)
   const url = diagram && picture(diagram.source, currentTheme().dark, render)
   const image = url ? `<img src="${url}" alt="Diagram">` : ''
   const claude = glowing.get(note.id) > Date.now()
-  const tilt = ((note.id % 5) - 2) * 0.6
-  return `<button class="note${note.pinned ? ' wide' : ''}${claude ? ' glowing' : ''}" data-id="${note.id}" title="Hold or right-click for options" style="${noteStyle(note)};--tilt:${tilt}deg">${body}${image}</button>`
+  return `<button class="note${claude ? ' glowing' : ''}" data-id="${note.id}" title="Drag to move. Hold or right-click for options." style="${noteStyle(note)}"><span class="text">${preview(note.text.replace(/\n\s*\n/g, '\n'))}</span>${pin}${image}</button>`
 }
 
 function render() {
   const archive = place === 'archive'
-  const shown = notes
-    .filter((n) => n.archived === archive && n.text.trim())
-    .sort((a, b) => b.pinned - a.pinned || b.modified - a.modified)
-  const empty = archive ? 'Nothing archived. Hold a note, or right-click it, and choose Archive to put it away here.'
-    : 'Nothing written yet. The blank page below is yours.'
-  const html = shown.map(card).join('') || `<p class="empty">${empty}</p>`
-  if (html !== drawn || board.className !== settings.view) {
-    const focused = board.contains(document.activeElement) && document.activeElement.dataset.id
-    board.className = settings.view
-    board.innerHTML = drawn = html
-    if (focused) cardOf(focused)?.focus()
-    pack()
-    for (const image of board.querySelectorAll('img')) image.onload = pack
-  }
+  if (!pressed) drawBoard(archive)
   next.hidden = archive
   next.style = noteStyle({ font: defaultFont, color: 0 })
   for (const tab of document.querySelectorAll('[data-place]')) tab.setAttribute('aria-pressed', tab.dataset.place === place)
   renderDrive()
 }
 
+function drawBoard(archive) {
+  const shown = notes.filter((n) => n.archived === archive && n.text.trim()).sort(byOrder)
+  const parts = [shown.filter((n) => n.pinned), shown.filter((n) => !n.pinned)]
+  const html = parts.map((part) => part.map(card).join(''))
+  const state = [archive, settings.view, ...html].join('<hr>')
+  if (state === drawn) return
+  const focused = board.contains(document.activeElement) && document.activeElement.dataset.id
+  board.className = settings.view
+  shelves.forEach((shelf, i) => { shelf.innerHTML = html[i] })
+  drawn = state
+  board.querySelectorAll('h2').forEach((title, i) => { title.hidden = !parts[0].length || !parts[i].length })
+  const empty = board.querySelector('.empty')
+  empty.hidden = shown.length > 0
+  empty.textContent = archive ? 'Nothing archived. Hold a note, or right-click it, and choose Archive to put it away here.'
+    : 'Nothing written yet. The blank page below is yours.'
+  if (focused) cardOf(focused)?.focus()
+  pack()
+  for (const image of board.querySelectorAll('img')) image.onload = pack
+}
+
 const cardOf = (id) => board.querySelector(`[data-id="${id}"]`)
 
-/** Lays the board out like bricks: every card spans as many 1px rows as it is tall. */
+/** Lays the grid out like bricks: every card spans as many 1px rows as it is tall. */
 function pack() {
-  if (settings.view !== 'board') return
+  if (settings.view !== 'grid') return
   const cards = [...board.querySelectorAll('.note')]
   const heights = cards.map((c) => c.offsetHeight)
   cards.forEach((c, i) => { c.style.gridRowEnd = `span ${heights[i] + 12}` })
 }
 new ResizeObserver(pack).observe(board)
 document.fonts.addEventListener('loadingdone', pack)
+
+/** Keeps the note at `at` there. `cards` are its shelf's cards as they are shown now. */
+function keepOrder(cards, at) {
+  for (const [id, order] of reorder(cards.map((c) => find(Number(c.dataset.id))), at)) {
+    put({ ...find(id), order, moved: Math.max(Date.now(), find(id).moved + 1) })
+  }
+  render()
+}
+
+for (const shelf of shelves) {
+  Sortable.create(shelf, {
+    animation: 180,
+    forceFallback: true, // the web view keeps the browser's own dragging for files
+    fallbackTolerance: HOLD_SLACK_PX,
+    delay: 250, // a finger that moves at once is scrolling
+    delayOnTouchOnly: true,
+    ghostClass: 'gap',
+    fallbackClass: 'lifted',
+    scrollSensitivity: 90,
+    scrollSpeed: 14,
+    onStart: letGo,
+    onEnd: ({ item, oldIndex, newIndex }) => {
+      if (newIndex !== oldIndex) keepOrder([...shelf.children], [...shelf.children].indexOf(item))
+    },
+  })
+}
+board.addEventListener('keydown', (e) => { // Alt and an arrow move the card in focus
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]
+  const note = e.target.closest('.note')
+  if (!e.altKey || !step || !note) return
+  e.preventDefault()
+  const cards = [...note.parentElement.children]
+  const at = cards.indexOf(note)
+  if (cards[at + step]) keepOrder(cards.toSpliced(at, 1).toSpliced(at + step, 0, note), at + step)
+})
 
 // ---- the open note ----
 
@@ -270,17 +314,33 @@ options.addEventListener('mousedown', (e) => { if (e.target === options && outsi
 
 let holding // waits while a note is pressed
 let press = null
-const letGo = () => clearTimeout(holding)
+function letGo() {
+  clearTimeout(holding)
+  board.querySelector('.held')?.classList.remove('held')
+}
 board.addEventListener('pointerdown', (e) => {
   const note = e.target.closest('.note')
-  press = { x: e.clientX, y: e.clientY, long: false }
+  press = { x: e.clientX, y: e.clientY, long: false, moved: false }
   if (!note || e.button !== 0) return
+  pressed = true
   letGo()
-  holding = setTimeout(() => { press.long = true; openOptions(Number(note.dataset.id)) }, HOLD_MS)
+  holding = setTimeout(() => { press.long = true; note.classList.add('held') }, HOLD_MS)
 })
 board.addEventListener('pointermove', (e) => {
-  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > HOLD_SLACK_PX) letGo()
+  if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) <= HOLD_SLACK_PX) return
+  press.moved = true
+  letGo()
 })
+board.addEventListener('pointerup', (e) => { // only now, because a held note can still be dragged
+  const note = e.target.closest('.held')
+  if (note) openOptions(Number(note.dataset.id))
+})
+for (const end of ['pointerup', 'pointercancel']) {
+  document.addEventListener(end, () => {
+    pressed = false
+    setTimeout(render) // after the click, which needs the card it began on
+  })
+}
 for (const end of ['pointerup', 'pointercancel', 'pointerleave']) board.addEventListener(end, letGo)
 board.addEventListener('contextmenu', (e) => { // right-click, the menu key, or Shift+F10
   const note = e.target.closest('.note')
@@ -406,7 +466,7 @@ async function applyClaude(id, change) {
 
 const settings = {
   get theme() { return themes.find((t) => t.name === localStorage.theme) },
-  get view() { return views.some((v) => v.id === localStorage.view) ? localStorage.view : 'board' },
+  get view() { return views.some((v) => v.id === localStorage.view) ? localStorage.view : 'grid' },
 }
 
 const currentTheme = () => settings.theme ?? themes.find((t) => t.dark === systemDark.matches)
@@ -477,7 +537,8 @@ document.querySelector('nav').addEventListener('click', (e) => {
 })
 board.addEventListener('click', (e) => {
   const note = e.target.closest('.note')
-  if (note && !(e.detail && press?.long)) openNote(Number(note.dataset.id), note) // letting go after a long press is no click
+  // Letting go after a long press or a drag is no click.
+  if (note && !(e.detail && (press?.long || press?.moved))) openNote(Number(note.dataset.id), note)
 })
 next.addEventListener('click', newNote)
 $('back').addEventListener('click', closeNote)
