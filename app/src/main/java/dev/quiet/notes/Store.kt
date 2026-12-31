@@ -191,7 +191,7 @@ class Store(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) { // Play services wraps its errors in several kinds.
-            Log.w(TAG, "Sync failed", e)
+            Log.w(TAG, "Sync failed: $e", e) // the trace alone leaves out an unknown host
             when (e) {
                 is BadFile -> Drive.Failed("The notes file in your Google Drive is damaged, so it was left untouched. Your notes are safe on this phone.")
                 is SignedOut, is BadKey -> Drive.Failed("Google signed you out. Sign in again to keep your devices in step. Your notes are safe on this phone.", lapsed = true)

@@ -6,14 +6,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val AGAIN_MS = 2_000L
 
 /** Finishes saving to Drive after the app was closed, or once the phone is back online. */
 class SaveJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onStartJob(params: JobParameters): Boolean {
-        scope.launch { jobFinished(params, !(application as App).store.sync()) }
+        scope.launch {
+            val store = (application as App).store
+            // Some phones let the app use the network only a moment after waking it. Android's own next try can take a minute.
+            val done = store.sync() || run { delay(AGAIN_MS); store.sync() }
+            jobFinished(params, !done)
+        }
         return true
     }
 
