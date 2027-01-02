@@ -18,7 +18,10 @@ class ThemesTest {
         assertTrue("$what is ${contrast(a, b)}, needs $least", contrast(a, b) >= least)
 
     @Test fun `every theme is readable`() {
-        for (t in NoteThemes) {
+        for (t in NoteThemes + LampOff) {
+            check("${t.name} ink on the wall", t.scene.ink, t.scene.wall, 7f)
+            check("${t.name} soft on the wall", t.scene.soft, t.scene.wall, 4.5f)
+            check("${t.name} ink on the page", t.page.ink, t.page.paper, 4.5f)
             for ((on, back) in listOf("background" to t.background, "paper" to t.paper)) {
                 check("${t.name} ink on $on", t.ink, back, 7f)
                 check("${t.name} soft on $on", t.soft, back, 4.5f)
@@ -38,6 +41,25 @@ class ThemesTest {
         val theirs = Regex("""name: '(\w+)', light: '#(\w+)', dark: '#(\w+)'""").findAll(look).map { it.groupValues.drop(1) }.toList()
         fun hex(color: Color) = "%06X".format(color.toArgb() and 0xFFFFFF)
         assertEquals(theirs, Inks.map { listOf(it.name, hex(it.light), hex(it.dark)) })
+    }
+
+    @Test fun `themes are the same as on Windows`() {
+        fun hex(color: Color) = "%06X".format(color.toArgb() and 0xFFFFFF)
+        val look = File("../windows/src/look.js").readText()
+        val theirs = Regex("theme\\('(\\w+)', (true|false), ([^)]+?)(?:,\\s+scene\\('(lamp|moon)', '(\\w+)', (\\d+), ([^)]+?)\\))?\\)").findAll(look).map { it.groupValues }
+            .map { found ->
+                val colors = Regex("#(\\w{6})").findAll("${found[3]} ${found[7]}").joinToString { it.groupValues[1] }
+                listOf(found[1], found[2], found[5], found[6], colors)
+            }.toList()
+        val ours = (NoteThemes + LampOff).map { t ->
+            val own = t.darkWall != t.dark || t.scene.figure != Figure.None
+            val wall = if (own) t.scene.run { listOf(wall, ink, soft, board, edge, under) + (page?.run { listOf(paper, ink, caret) } ?: emptyList()) } else emptyList()
+            listOf(
+                t.name, "${t.dark}", if (!own) "" else if (t.scene.cool) "cool" else "warm", if (own) "${t.scene.font}" else "",
+                (listOf(t.background, t.paper, t.ink, t.soft, t.accent) + wall).joinToString { hex(it) },
+            )
+        }
+        assertEquals(ours, theirs)
     }
 
     @Test fun `theme names are unique because the choice is stored by name`() =

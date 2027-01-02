@@ -31,9 +31,9 @@ test('a new note comes before one that was moved to the top', () => {
 })
 
 test('moving a note keeps newer text from another device, and the other way round', () => {
-  const dragged = { text: 'old', modified: 1, order: 70, moved: 9 }
-  const edited = { text: 'new', modified: 5, order: 30, moved: 2 }
-  const both = { text: 'new', modified: 5, order: 70, moved: 9 }
+  const dragged = { text: 'old', modified: 1, order: 70, moved: 9, book: 'Work', filed: 3 }
+  const edited = { text: 'new', modified: 5, order: 30, moved: 2, book: 'Ideas', filed: 4 }
+  const both = { text: 'new', modified: 5, order: 70, moved: 9, book: 'Ideas', filed: 4 }
   assert.deepEqual(newest(dragged, edited), both)
   assert.deepEqual(newest(edited, dragged), both)
   assert.equal(newest(undefined, edited), edited)

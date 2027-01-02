@@ -10,17 +10,21 @@ const FENCE = /^```excalidraw[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/
 
 const yes = (value) => (value === 'true' ? true : value === 'false' ? false : undefined)
-const named = (list) => (value) => {
+const anyOf = (list) => (value) => {
   const at = list.findIndex((item) => item.name.toLowerCase() === value.toLowerCase())
   return at < 0 ? undefined : at
 }
 /** What the lines at the top of a file mean: how to write each one, and how to read it back. */
 const LOOK = [
-  ['color', 'color', (i) => (colors[i] ?? colors[0]).name, named(colors)],
-  ['font', 'font', (i) => (fonts[i] ?? fonts[0]).name, named(fonts)],
+  ['book', 'book', String, (name) => name || undefined],
+  ['color', 'color', (i) => (colors[i] ?? colors[0]).name, anyOf(colors)],
+  ['font', 'font', (i) => (fonts[i] ?? fonts[0]).name, anyOf(fonts)],
   ['pinned', 'pinned', String, yes], ['archived', 'archived', String, yes],
   ['justified', 'justified', String, yes], ['pages', 'paged', String, yes],
 ]
+
+/** Goes up with every change of a note. Its book can arrive from another device without the time of the last edit changing. */
+export const versionOf = (note) => note.modified + (note.filed ?? 0)
 
 const sketchText = (source) => `[\n${toSketch(JSON.parse(source)).map((row) => JSON.stringify(row)).join(',\n')}\n]`
 
@@ -112,12 +116,12 @@ export function fileName(text, taken) {
 }
 
 /**
- * The running connection. `api` reaches the files, `notes()` lists the notes, `refresh()` brings in changes from other
- * devices, `busy(id)` tells if the person is in the middle of something there, and `apply(id, change)` makes Claude's
+ * The running connection. `api` reaches the files, `notes()` lists the notes, `books()` the names of their books, and
+ * `refresh()` brings in changes from other devices. `busy(id)` tells if the person is in the middle of something there, and `apply(id, change)` makes Claude's
  * change and returns the note's new version. `opened()` finds the id of the note on screen. `memory` keeps what it knows
  * between starts of the app.
  */
-export function createBridge({ api, notes, refresh, busy, apply, opened, convert, memory }) {
+export function createBridge({ api, notes, books = () => [], refresh, busy, apply, opened, convert, memory }) {
   let table = memory.load() ?? {} // by file name: the note's id, when the file last changed, and which version it holds
   const held = new Map() // by file name: the note's text and look as the file has them
   const problems = new Map()
@@ -147,11 +151,11 @@ export function createBridge({ api, notes, refresh, busy, apply, opened, convert
       return drop(name)
     }
     if (!file.text.trim()) return refuse('is empty, so it was ignored. Only the person can delete a note')
-    if (note && !held.has(name) && note.modified !== entry?.version) {
+    if (note && !held.has(name) && versionOf(note) !== entry?.version) {
       // Without knowing what the file was based on, its text could undo someone's work.
       if (content !== toFile(note)) return refuse('the note changed too while the app was closed, so your change was not used. Read the file again')
       held.set(name, note)
-      return put(name, { id, at, version: note.modified })
+      return put(name, { id, at, version: versionOf(note) })
     }
     let theirs
     try {
@@ -169,7 +173,7 @@ export function createBridge({ api, notes, refresh, busy, apply, opened, convert
     const look = Object.fromEntries(Object.entries(file.look).filter(([key, value]) => value !== base?.[key] && value !== now?.[key]))
     const target = now?.id ?? freshId()
     const changes = !now || text !== now.text || Object.keys(look).length > 0
-    const version = changes ? await apply(target, { ...(!now && { font: defaultFont }), text, ...look }) : now.modified
+    const version = changes ? await apply(target, { ...(!now && { font: defaultFont }), text, ...look }) : versionOf(now)
     const result = { ...now, ...look }
     const same = text === theirs && Object.entries(file.look).every(([key, value]) => result[key] === value)
     put(name, { id: target, at, version: same ? version : 0 }) // a merge has to be written back
@@ -189,13 +193,13 @@ export function createBridge({ api, notes, refresh, busy, apply, opened, convert
     const shared = notes().filter((n) => !n.archived && n.text.trim())
     for (const note of shared) {
       const name = nameOf(note.id) ?? fileName(note.text, [...Object.keys(table), ...Object.keys(files)])
-      if (table[name]?.version === note.modified && name in files) continue
+      if (table[name]?.version === versionOf(note) && name in files) continue
       const age = Date.now() - note.modified
       if (age >= 0 && age < PAUSE_MS && table[name]?.version !== 0) continue
       const at = await api.write(name, toFile(note), name in files ? table[name]?.at ?? null : null)
       if (at === null) continue // Claude was faster; the next round reads it
       if (table[name]?.version !== 0) problems.delete(name) // the person changed what it was about
-      put(name, { id: note.id, at, version: note.modified })
+      put(name, { id: note.id, at, version: versionOf(note) })
       held.set(name, note)
     }
     const ids = new Set(shared.map((n) => n.id))
@@ -209,7 +213,8 @@ export function createBridge({ api, notes, refresh, busy, apply, opened, convert
   async function report() {
     const shown = nameOf(await opened())
     const list = [...problems].map(([name, why]) => `- ${name}: ${why}`)
-    const text = `The Notes app is running.\nNote on screen: ${shown ?? 'none'}\nProblems:${list.length ? `\n${list.join('\n')}` : ' none'}\n`
+    const part = (lines) => (lines.length ? `\n${lines.join('\n')}` : ' none')
+    const text = `The Notes app is running.\nNote on screen: ${shown ?? 'none'}\nBooks:${part(books().map((book) => `- ${book}`))}\nProblems:${part(list)}\n`
     if (text === status) return
     await api.write('_app.md', text, null)
     status = text

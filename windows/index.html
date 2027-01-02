@@ -10,8 +10,8 @@
 <body>
   <header>
     <nav>
-      <button data-place="notes" data-icon="notes" aria-label="Notes"></button>
-      <button data-place="archive" data-icon="drawer" aria-label="Archive"></button>
+      <button data-go="shelf" data-icon="shelf" aria-label="Shelf" title="Shelf"></button>
+      <button data-go="archive" data-icon="drawer" aria-label="Archive" title="Archive"></button>
     </nav>
     <button id="update" hidden></button>
     <button id="claude" data-icon="claude" popovertarget="claudePanel"></button>
@@ -19,14 +19,17 @@
     <button data-icon="menu" popovertarget="menu" aria-label="Settings"></button>
   </header>
 
-  <main id="board">
+  <div id="title"></div>
+  <button id="spine" hidden><span>Back to the shelf</span></button>
+  <main id="shelf"></main>
+  <main id="board" hidden>
     <h2 hidden>Pinned</h2>
     <section></section>
     <h2 hidden>Others</h2>
     <section></section>
     <p class="empty"></p>
   </main>
-  <button id="next" title="New note (Ctrl+N)"><span class="caret"></span><span>Write here</span></button>
+  <button id="next" title="New note (Ctrl+N)"></button>
 
   <dialog id="page" aria-label="Note">
     <div class="bar">
@@ -50,6 +53,7 @@
 
   <div id="canvas" hidden></div>
   <dialog id="options" aria-label="Note options"></dialog>
+  <dialog id="naming" aria-label="Name of the book"></dialog>
 
   <aside id="menu" popover aria-label="Settings">
     <h2>View</h2>

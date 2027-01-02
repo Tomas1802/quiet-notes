@@ -7,15 +7,15 @@ import { between, checkSketch, lanes, toSketch } from '../src/sketch.js'
 
 const sample = readFileSync(new URL('../src/sample-diagram.json', import.meta.url), 'utf8').trim()
 const block = `\`\`\`excalidraw\n${sample}\n\`\`\``
-const blank = { font: 13, color: 0, pinned: false, archived: false, justified: false, paged: false }
+const blank = { book: 'Notes', font: 13, color: 0, pinned: false, archived: false, justified: false, paged: false }
 const never = () => assert.fail('nothing to convert')
 
 test('a note survives the way to Claude and back', async () => {
-  const note = { ...blank, id: 5, modified: 5, text: `# Plan\n${block}\nend {red:here}`, color: 3, font: 1, pinned: true, paged: true }
+  const note = { ...blank, id: 5, modified: 5, text: `# Plan\n${block}\nend {red:here}`, color: 3, font: 1, pinned: true, paged: true, book: 'Diseño: casa' }
   const file = toFile(note)
-  assert.match(file, /^---\nid: 5\ncolor: Butter\nfont: Lora\npinned: true\narchived: false\njustified: false\npages: true\n---\n# Plan\n/)
+  assert.match(file, /^---\nid: 5\nbook: Diseño: casa\ncolor: Butter\nfont: Lora\npinned: true\narchived: false\njustified: false\npages: true\n---\n# Plan\n/)
   const { id, look, text, problems } = fromFile(file.replaceAll('\n', '\r\n'))
-  assert.deepEqual([id, look, problems], [5, { color: 3, font: 1, pinned: true, archived: false, justified: false, paged: true }, []])
+  assert.deepEqual([id, look, problems], [5, { book: 'Diseño: casa', color: 3, font: 1, pinned: true, archived: false, justified: false, paged: true }, []])
   assert.equal(await compact(text, note.text, never), note.text)
   assert.deepEqual(fromFile('---\ncolor: beige\n---\nhi').problems, ['"color: beige" isn\'t possible'])
   assert.deepEqual([fromFile('just text').text, fromFile('just text').look], ['just text', {}])
@@ -88,6 +88,7 @@ function setup(start = []) {
   const convert = async (rows) => { checkSketch(rows); return pack(rows) }
   const make = () => createBridge({
     notes: () => notes,
+    books: () => [...new Set(notes.map((n) => n.book))],
     opened: () => 1,
     convert,
     memory: { load: () => saved, save: (table) => { saved = table } },
@@ -131,7 +132,7 @@ test('changes go both ways', async () => {
   const bridge = s.make()
   await bridge.round()
   assert.deepEqual([...s.files.keys()], ['trip.md', '_app.md'])
-  assert.match(s.status(), /on screen: trip\.md\nProblems: none/)
+  assert.match(s.status(), /on screen: trip\.md\nBooks:\n- Notes\nProblems: none/)
 
   s.claude('trip.md', (t) => `${t.replace('milk', 'bread').replace('color: Paper', 'color: Moss')}\n`)
   await bridge.round()
@@ -258,6 +259,27 @@ test('typing while a change is shown still reaches the file', async () => {
   await bridge.round()
   await bridge.round()
   assert.match(s.files.get('one.md').text, /one, typed\ntwo!$/)
+})
+
+test('Claude can move a note to another book', async () => {
+  const s = setup([{ id: 1, text: 'one' }])
+  const bridge = s.make()
+  await bridge.round()
+  s.claude('one.md', (t) => t.replace('book: Notes', 'book: Ideas'))
+  await bridge.round()
+  assert.equal(s.note(1).book, 'Ideas')
+  s.claude('one.md', (t) => t.replace('book: Ideas', 'book:'))
+  await bridge.round()
+  assert.equal(s.note(1).book, 'Ideas')
+  assert.match(s.status(), /Books:\n- Ideas\nProblems:\n- one\.md: "book: " isn't possible/)
+})
+
+test('a book from another device reaches the file, though the note was not edited', async () => {
+  const s = setup([{ id: 1, text: 'one' }])
+  await s.make().round()
+  Object.assign(s.note(1), { book: 'Work', filed: 7 })
+  await s.make().round() // the app started again
+  assert.match(s.files.get('one.md').text, /book: Work/)
 })
 
 test('a look the person chose is not undone by an older file', async () => {

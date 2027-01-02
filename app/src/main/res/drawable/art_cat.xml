@@ -1,0 +1,9 @@
+<!-- The cat on the Moonlight shelf: everything but the part that breathes (art_cat_body). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="176dp" android:height="150dp" android:viewportWidth="176" android:viewportHeight="150">
+    <path android:strokeColor="#151B33" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M150,74c12,8 12,24 6,36s-4,24 8,26" />
+    <path android:fillColor="#232C4F" android:pathData="M14,44l3,-20 15,11c6,-2 13,-2 19,0l14,-12 4,21c5,5 7,11 7,17 0,13 -14,21 -32,21S10,74 10,61c0,-6 1,-12 4,-17z" />
+    <path android:strokeColor="#C9D4F5" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,58c3,4 9,4 12,0M50,58c3,4 9,4 12,0" />
+    <path android:fillColor="#C9A3B4" android:pathData="M40,65h6l-3,3.5z" />
+    <path android:fillColor="#232C4F" android:pathData="M64,80c0,-7 8,-11 18,-11s18,4 18,11z" />
+</vector>

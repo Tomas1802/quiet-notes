@@ -80,6 +80,7 @@ val FontOrder = listOf(0, 6, 7, 8, 9, 2, 11, 1, 10, 3, 4, 13, 5, 12)
 
 private val LocalTheme = staticCompositionLocalOf { DefaultLight }
 
+val currentTheme @Composable get() = LocalTheme.current
 val darkTheme @Composable get() = LocalTheme.current.dark
 
 /** Without its own colors, it takes the theme's paper. */
@@ -123,16 +124,21 @@ val NoteShape = RoundedCornerShape(topStart = 4.dp, topEnd = 20.dp, bottomEnd = 
 private val Type = Typography().run { copy(labelLarge = labelLarge.copy(fontFamily = NoteFonts[0].family, fontSize = 16.sp)) }
 
 @Composable
-fun Look(chosen: NoteTheme?, content: @Composable () -> Unit) {
-    val theme = chosen ?: if (isSystemInDarkTheme()) DefaultDark else DefaultLight
-    val activity = LocalActivity.current as? ComponentActivity
-    // Clock and battery icons have to contrast with the chosen theme, not with the phone's mode.
-    LaunchedEffect(theme) {
-        val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { theme.dark }
-        activity?.enableEdgeToEdge(bars, bars)
-        activity?.window?.setBackgroundDrawable(ColorDrawable(theme.background.toArgb()))
-    }
+fun Look(settings: Settings, content: @Composable () -> Unit) {
+    val chosen = settings.theme ?: if (isSystemInDarkTheme()) DefaultDark else DefaultLight
+    val theme = if (chosen.name == LampOff.name && !settings.lit) LampOff else chosen
     CompositionLocalProvider(LocalTheme provides theme) {
         MaterialTheme(colorScheme = theme.scheme, typography = Type, content = content)
+    }
+}
+
+/** Clock and battery icons have to contrast with what's behind them, not with the phone's mode. */
+@Composable
+fun Bars(dark: Boolean, background: Color) {
+    val activity = LocalActivity.current as? ComponentActivity
+    LaunchedEffect(dark, background) {
+        val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+        activity?.enableEdgeToEdge(bars, bars)
+        activity?.window?.setBackgroundDrawable(ColorDrawable(background.toArgb()))
     }
 }

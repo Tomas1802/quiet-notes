@@ -1,0 +1,49 @@
+{
+  "marks": {
+    "moon": "M15 4a8.5 8.5 0 1 0 5 12.5A8 8 0 0 1 15 4z",
+    "bell": "M5 17c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7zM10 20a2 2 0 0 0 4 0",
+    "compass": "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z",
+    "bulb": "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z",
+    "pot": "M5 10h14v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3zM3 10h18M9 6c0-1.5 1-1.5 1-3M14 6c0-1.5 1-1.5 1-3",
+    "mountain": "M3 19L9.5 7l4 7 2.5-4 5 9z",
+    "ribbon": "M7 4h10v16l-5-4-5 4z",
+    "house": "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+    "leaf": "M5 19C4 10 10 5 20 5c0 9-5 14-13 13M5 21c2-6 6-9 10-11",
+    "coin": "M12 4a8 8 0 1 0 .01 0zM12 8v8",
+    "heart": "M12 20S4 14.5 4 9a4 4 0 0 1 8-1.5A4 4 0 0 1 20 9c0 5.5-8 11-8 11z",
+    "gift": "M4 11h16v9H4zM4 11V7h16v4M12 7v13M12 7c-5 0-5-5-2-4 1.5.5 2 4 2 4zM12 7c5 0 5-5 2-4-1.5.5-2 4-2 4z",
+    "speech": "M4 5h16v11h-9l-4 4v-4H4z",
+    "feather": "M5 20L15 9M7 17c-1-7 4-12 12-12 0 8-5 13-12 12",
+    "star": "M12 4l2.5 5.2 5.5.7-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.7z",
+    "wave": "M3 9c3-3 6-3 9 0s6 3 9 0M3 15c3-3 6-3 9 0s6 3 9 0",
+    "sun": "M12 8a4 4 0 1 0 .01 0zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4",
+    "cup": "M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 11h2a2 2 0 0 1 0 5h-2M8 6V4M12 6V4"
+  },
+  "others": ["star", "wave", "sun", "cup"],
+  "kinds": [
+    { "mark": "moon", "cover": 0, "words": ["journal", "diary", "diari", "bitacora", "dream", "sueno"] },
+    { "mark": "bell", "cover": 1, "words": ["assist", "asist", "task", "tarea", "todo", "pendiente", "remind", "claude", "ai", "ia"] },
+    { "mark": "compass", "cover": 2, "words": ["work", "trabaj", "office", "oficina", "project", "proyect", "job"] },
+    { "mark": "bulb", "cover": 3, "words": ["idea"] },
+    { "mark": "pot", "cover": 4, "words": ["recipe", "receta", "cook", "cocina", "food", "comida", "kitchen"] },
+    { "mark": "mountain", "cover": 5, "words": ["travel", "trip", "viaj"] },
+    { "mark": "ribbon", "cover": 6, "words": ["reading", "book", "libro", "lectura"] },
+    { "mark": "house", "cover": 7, "words": ["home", "house", "casa", "hogar"] },
+    { "mark": "leaf", "cover": 8, "words": ["garden", "plant", "jardin"] },
+    { "mark": "coin", "cover": 9, "words": ["money", "financ", "finanz", "dinero", "budget", "gasto"] },
+    { "mark": "heart", "cover": 10, "words": ["health", "salud", "gym", "sport", "deport"] },
+    { "mark": "gift", "cover": 11, "words": ["gift", "regalo", "birthday", "cumple"] },
+    { "mark": "speech", "cover": 12, "words": ["language", "idioma", "english", "ingles", "spanish", "espanol", "french", "frances"] },
+    { "mark": "feather", "cover": 7, "words": ["note", "nota"] }
+  ],
+  "warm": [
+    ["#7A3E48", "#F8E6CB"], ["#4C6655", "#F8E6CB"], ["#3F5573", "#F8E6CB"], ["#C9964A", "#2C1A14"], ["#8C4E38", "#F8E6CB"],
+    ["#55496E", "#F8E6CB"], ["#D9BE92", "#3A2530"], ["#665540", "#F8E6CB"], ["#39544A", "#F8E6CB"], ["#77592A", "#F8E6CB"],
+    ["#8C4650", "#F8E6CB"], ["#2F4A5C", "#F8E6CB"], ["#6E4A5E", "#F8E6CB"]
+  ],
+  "cool": [
+    ["#54497F", "#F0F2FF"], ["#2F6672", "#F0F2FF"], ["#3F5FA0", "#F0F2FF"], ["#A79CC6", "#1B2040"], ["#355A78", "#F0F2FF"],
+    ["#6A5288", "#F0F2FF"], ["#8FB0C4", "#172038"], ["#414C86", "#F0F2FF"], ["#2E5B63", "#F0F2FF"], ["#716196", "#F0F2FF"],
+    ["#7C4F7E", "#F0F2FF"], ["#2C4A72", "#F0F2FF"], ["#4A698C", "#F0F2FF"]
+  ]
+}

@@ -55,6 +55,11 @@ fun NoteSheet(store: Store, id: Long, onDismiss: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val danger = MaterialTheme.colorScheme.error
     var asking by rememberSaveable { mutableStateOf(false) }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    fun move(book: String) {
+        store.edit(id) { copy(book = book) }
+        onDismiss() // it left this place
+    }
     Drawer(onDismiss, paper) {
         Text(
             styled(firstLine(note.text)), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -88,6 +93,7 @@ fun NoteSheet(store: Store, id: Long, onDismiss: () -> Unit) {
                 }
             }
         }
+        BookChoices(store, note.shelf, onNew = { naming = true }) { if (it == note.shelf) onDismiss() else move(it) }
         Row(Modifier.padding(vertical = 4.dp).selectableGroup(), spacedBy(4.dp)) {
             NoteColors.forEachIndexed { i, color ->
                 val selected = note.color == i
@@ -120,6 +126,7 @@ fun NoteSheet(store: Store, id: Long, onDismiss: () -> Unit) {
             Text("Delete", style = NoteFonts[0].style(16f, danger).copy(fontWeight = FontWeight.Medium))
         }
     }
+    if (naming) NameBook(store, "Move it there", onDismiss = { naming = false }, onDone = ::move)
 }
 
 @Composable

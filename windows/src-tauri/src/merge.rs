@@ -7,18 +7,21 @@ const MAX_CELLS: usize = 1_000_000;
 
 /// `base` is the last version both sides had. If both changed since, each keeps what it changed, and the newest wins only
 /// where they changed the same thing. Without a `base`, or if one side didn't change, the newest version wins. A note's
-/// place goes by its own time. On a tie the content decides, so that both devices end up with the same note.
+/// place goes by its own time, and so does its book, which an app without books leaves out. On a tie the content decides,
+/// so that both devices end up with the same note.
 pub fn join(mine: &Note, other: &Note, base: Option<&Note>) -> Note {
     let look = |n: &Note| (n.font, n.color, n.pinned, n.archived, n.justified, n.paged);
     let age = mine.modified.cmp(&other.modified);
     let age = age.then_with(|| mine.text.encode_utf16().cmp(other.text.encode_utf16())).then_with(|| look(mine).cmp(&look(other)));
     let (new, old) = if age.is_ge() { (mine, other) } else { (other, mine) };
     let place = if (mine.moved, mine.order) >= (other.moved, other.order) { mine } else { other };
+    let shelf = (mine.filed.cmp(&other.filed)).then_with(|| mine.book.encode_utf16().cmp(other.book.encode_utf16()));
+    let shelf = if shelf.is_ge() { mine } else { other };
     let joined = match base {
         Some(base) if old.modified > base.modified => join_changes(base, new, old),
         _ => new.clone(),
     };
-    Note { order: place.order, moved: place.moved, ..joined }
+    Note { order: place.order, moved: place.moved, book: shelf.book.clone(), filed: shelf.filed, ..joined }
 }
 
 fn join_changes(base: &Note, new: &Note, old: &Note) -> Note {
@@ -226,6 +229,22 @@ mod tests {
                 assert_eq!(join(&tie, &pc, base), join(&pc, &tie, base));
             }
         }
+    }
+
+    #[test]
+    fn a_book_stays_when_another_device_does_not_know_about_it() {
+        let base = note(1, 10, "a");
+        let filed = Note { book: "Work".into(), filed: 20, ..note(1, 20, "a") };
+        let typed = note(1, 30, "a b"); // by an older version of the app
+        let both = Note { book: "Work".into(), filed: 20, ..typed.clone() };
+        for base in [None, Some(&base), Some(&filed)] {
+            assert_eq!(join(&filed, &typed, base), both);
+            assert_eq!(join(&typed, &filed, base), both);
+        }
+        let later = Note { book: "Ideas".into(), filed: 25, ..note(1, 25, "a") };
+        assert_eq!(join(&both, &later, None).book, "Ideas");
+        let tie = Note { book: "Zoo".into(), ..filed.clone() };
+        assert_eq!(join(&filed, &tie, None), join(&tie, &filed, None));
     }
 
     #[test]

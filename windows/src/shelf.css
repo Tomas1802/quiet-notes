@@ -1,0 +1,85 @@
+/* ---- the shelf ---- */
+:root { --pitch: clamp(212px, (100vh - 250px) / 2, 290px); --side: max(var(--gutter), (100% - 780px) / 2); --room: 44px; }
+[data-place=shelf] { --desk: var(--wall); display: flex; flex-direction: column; min-height: 100vh; overflow-x: clip; }
+html:has([data-place=shelf]) { background: var(--wall); transition: background-color .9s; }
+[data-place=shelf] > :is(header, #title) { --ink: var(--wall-ink); --soft: var(--wall-soft); color: var(--ink); color-scheme: var(--wall-scheme); position: relative; z-index: 2; }
+[data-place=shelf] > header aside { color-scheme: normal; }
+[data-place=archive] > #title { display: none; }
+
+#title { display: flex; flex-wrap: wrap; align-items: center; width: 100%; max-width: 1440px; margin: 0 auto; padding: 4px var(--gutter) 14px; font-family: var(--book-font), F0, serif; }
+[data-place=shelf] > #title { max-width: none; padding-inline: var(--side); }
+[data-place=book]:has(#board.list) > #title { max-width: 680px; }
+#title h1 { margin: 0; font-size: 34px; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+#title p { width: 100%; color: var(--soft); font-size: 16px; }
+#rename { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--soft); }
+#rename:hover { color: var(--ink); }
+#rename svg { width: 20px; height: 20px; }
+
+#shelf { position: relative; flex: 1; max-width: none; width: 100%; padding: 0 0 130px; font-family: var(--book-font), F0, serif; }
+#shelf { --top: 20px; --gap: 8px; }
+#shelf:has(.row:nth-of-type(3)) { --pitch: 212px; --top: 15px; --gap: 4px; }
+.row { position: relative; display: flex; align-items: flex-end; gap: 4px; height: var(--pitch); padding: 0 var(--side); }
+.row::after { content: ''; position: absolute; inset: 100% 0 auto; height: 23px; background: var(--board); border: solid var(--edge); border-width: 2px 0 0; box-shadow: inset 0 -7px var(--under); transition: background-color .9s; }
+.row + .row { padding-top: 23px; }
+.spine { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--gap); height: calc(var(--pitch) * var(--tall)); padding: var(--top) 0 calc(var(--top) + 1px); border-radius: 6px 6px 2px 2px; background: var(--cover); color: var(--print);
+  box-shadow: inset 5px 0 7px -4px #ffffff66, inset -8px 0 10px -5px #0b061080; transition: translate .45s cubic-bezier(.3, .8, .3, 1); }
+.spine::before { content: ''; position: absolute; inset: 9px 0 12px; border: solid color-mix(in srgb, currentColor 60%, transparent); border-width: 2px 0; }
+.spine svg { flex: none; }
+.spine span { flex: 1; min-height: 0; display: grid; place-items: center; writing-mode: vertical-rl; text-align: center; font-size: clamp(11px, (var(--pitch) * var(--tall) - 2 * var(--top) - var(--gap) - 26px) / var(--length), 23px); line-height: 1.1; font-weight: 600;
+  overflow: hidden; overflow-wrap: anywhere; white-space: var(--wrap); }
+.spine:hover, .spine:focus-visible { translate: 0 -6px; }
+.picking .spine { translate: 0 -12px; }
+.picking .spine:hover, .picking .spine:focus-visible { translate: 0 -20px; }
+.spine.new { --tall: .64; --length: 8; --wrap: nowrap; width: 48px; border: 2px dashed color-mix(in srgb, var(--wall-ink) 60%, transparent); background: none; color: var(--wall-ink); box-shadow: none; }
+.spine.new::before { content: none; }
+
+.lamp { position: absolute; right: var(--side); bottom: 0; z-index: 2; width: 110px; height: 190px; transform-origin: 100% 100%; }
+.cat { position: absolute; right: calc(var(--side) - 12px); bottom: -69px; z-index: 2; width: 176px; height: 150px; pointer-events: none; transform-origin: 100% 54%; }
+:is(.lamp, .cat) svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cat svg:first-child { transform-origin: 51% 54%; animation: asleep 5s ease-in-out 12; }
+@keyframes asleep { 50% { transform: scaleY(1.035); } }
+#shelf:has(.row:nth-of-type(3)) :is(.lamp, .cat) { scale: .76; }
+.glow { position: absolute; right: calc(var(--side) - 300px); top: calc(var(--pitch) - 475px); width: 710px; height: 710px; background: radial-gradient(circle closest-side, #ffc980c7, #e8925c5c 42%, #e8925c00); transition: opacity .9s; }
+.dusk { position: absolute; inset: -200px 0 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(circle at calc(100% - var(--side) - 55px) calc(var(--pitch) + 90px), #1c0c1800 110px, #1c0c1857 max(520px, 70vw)); }
+.dark .glow { opacity: 0; }
+.dark .dusk { background: #12163057; }
+.moonlight { position: absolute; right: calc(var(--side) - 24px); top: 0; z-index: 1; width: 390px; height: 844px; fill: #f2f6ff; opacity: .62; mix-blend-mode: soft-light; filter: blur(2px); pointer-events: none; }
+
+/* ---- inside a book: its cover stays at the left ---- */
+[data-place=book] { padding-left: var(--room); }
+#spine { position: fixed; inset: 0 auto 0 0; z-index: 3; display: grid; place-items: center; width: var(--room); background: var(--cover); color: var(--print); font: 600 15px/1 var(--book-font), F0, serif;
+  box-shadow: inset -8px 0 10px -5px #0b061066; }
+#spine span { writing-mode: vertical-rl; }
+#spine:focus-visible { outline-offset: -5px; outline-color: currentColor; }
+[data-place=book] > #next { left: calc(50% + var(--room) / 2); max-width: calc(100vw - var(--room) - 32px); background: var(--cover); color: var(--print); font-family: var(--book-font), F0, serif; }
+[data-place=book] > #next .caret { background: currentColor; }
+
+[data-place=shelf] > #next { z-index: 2; background: var(--sheet); color: var(--sheet-ink); }
+[data-place=shelf] > #next .caret { background: var(--sheet-caret); }
+#next.asking { height: 132px; }
+#next u { display: block; margin-top: 6px; font-size: 16px; text-underline-offset: 4px; }
+
+/* ---- choosing and naming a book ---- */
+.books { display: flex; flex-wrap: wrap; gap: 8px; max-height: 180px; margin: -4px; padding: 4px; overflow-y: auto; }
+.books button { display: flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 6px 14px 6px 10px; border-radius: 4px 12px 12px 4px; background: var(--cover, transparent); color: var(--print, inherit); font-size: 15px; overflow-wrap: anywhere; }
+.books svg { flex: none; width: 20px; height: 20px; }
+.books button[aria-checked=true] { box-shadow: 0 0 0 2px var(--note), 0 0 0 4px var(--ink); }
+.books button[data-book=''] { border: 2px dashed color-mix(in srgb, var(--ink) 40%, transparent); }
+
+#naming { width: min(360px, 100vw - 48px); padding: 30px 26px 24px 44px; border: 0; border-radius: 6px 20px 20px 6px; background: linear-gradient(90deg, #0b061055, #0000 14px, #0000 22px, #0b061033 24px, #0000 30px) var(--cover); color: var(--print);
+  font: 16px/1.5 var(--book-font), F0, serif; box-shadow: 0 12px 60px #0006; transition: background-color .3s; }
+#naming::backdrop { background: color-mix(in srgb, var(--desk) 70%, transparent); }
+#naming form, #naming label { display: grid; gap: 10px; }
+#naming .mark svg { width: 40px; height: 40px; }
+#naming input { width: 100%; min-width: 0; padding: 4px 0 8px; border: 0; border-bottom: 2px solid; border-radius: 0; outline: 0; background: none; color: inherit; font: 600 26px/1.3 var(--book-font), F0, serif; }
+#naming input::placeholder { color: inherit; opacity: .55; font-size: 20px; font-weight: 400; }
+#naming form > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#naming form > div button { padding: 11px 18px; border-radius: var(--corner); font-weight: 600; }
+#naming form > div button:last-child { background: var(--print); color: var(--cover); }
+#naming :focus-visible { outline-color: currentColor; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cat svg:first-child { animation: none; }
+  .spine, .row::after, .glow, #next, html:has([data-place=shelf]) { transition: none; }
+}

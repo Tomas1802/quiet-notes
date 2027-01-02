@@ -84,7 +84,7 @@ code { font: .92em F5, monospace; }
 /* Instead of a button: the next blank page, peeking over the bottom edge. */
 #next { position: fixed; bottom: -16px; left: 50%; translate: -50%; rotate: -1.5deg; display: flex; gap: 10px; width: min(440px, 100vw - 44px); height: 102px;
   padding: 18px 24px; border-radius: var(--corner); background: var(--paper); color: var(--soft); font-size: calc(20px * var(--scale));
-  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: 0 4px 22px #0005; transition: translate .2s cubic-bezier(.2, .8, .2, 1); }
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: 0 4px 22px #0005; transition: translate .2s cubic-bezier(.2, .8, .2, 1), height .3s cubic-bezier(.2, .8, .2, 1); }
 #next:hover, #next:focus-visible { translate: -50% -12px; }
 #board:has(.gap) ~ #next { translate: -50% 120px; pointer-events: none; } /* out of the way of a dragged card */
 .caret { width: 2.5px; height: 28px; background: var(--accent); }

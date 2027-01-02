@@ -3,10 +3,13 @@
 <p align="center">Calm Markdown notes for Windows and Android, kept in step through one small file in your own Google Drive.<br />
   <a href="https://github.com/Tomas1802/quiet-notes/releases/latest"><b>Download for Windows or Android</b></a></p>
 
-<p align="center"><img src="docs/screenshots/windows.png" width="900" alt="The Windows app showing notes in different fonts and colors" /></p>
+<p align="center"><img src="docs/screenshots/windows.png" width="900" alt="The Windows app: books on a shelf next to a lit lamp" /></p>
 
 ## Features
 
+- **Notes live in books on a shelf.** Every note starts in a book, such as Journal or Work. Each book gets its own cover, grows
+  thicker with every note, and a new shelf appears when one is full.
+- **Two bedtime shelves:** Lamplight, whose lamp you can switch off, and Moonlight, with a cat asleep next to the books.
 - **Markdown as you type:** headings, bold, lists and checkboxes take shape in place, and the markers get out of the way.
 - **Diagrams inside notes**, drawn with [Excalidraw](https://excalidraw.com): boxes, arrows that stay attached, text, and import from
   Mermaid. On Windows you can export them as PNG or SVG.
@@ -14,8 +17,8 @@
 - **Long notes read like a book:** choose to scroll a note or to turn its pages.
 - **Work with Claude:** connect [Claude Code](https://claude.com/claude-code) on Windows and watch it write and draw in your notes.
 - **A grid or a list** of boxes, each with the start of a note. Drag them into the order you like, and both devices show it.
-- **11 themes**, light and dark, or follow the system.
-- **Hold a note** (or right-click it) to pin, archive or delete it, or to change its look.
+- **13 themes**, light and dark, or follow the system: Lamplight by day and Moonlight by night.
+- **Hold a note** (or right-click it) to pin, archive or delete it, to move it to another book, or to change its look.
 - **Saves by itself**, on the device first and then to Drive.
 - **Can start with Windows** and stay out of the way: closing the window then leaves it by the clock, still in step.
 - **No server and no tracking.** Your notes go straight to your own Google Drive, and only if you sign in.
@@ -25,9 +28,9 @@
 ![A note with a diagram in the Windows app](docs/screenshots/diagram.png)
 
 <p>
-  <img src="docs/screenshots/phone-light.png" width="240" alt="The Android app with notes in a grid" />
-  <img src="docs/screenshots/phone-list.png" width="240" alt="The Android app with notes in a list and a pink theme" />
-  <img src="docs/screenshots/phone-dark.png" width="240" alt="The Android app with notes in a grid and a black theme" />
+  <img src="docs/screenshots/phone-lamplight.png" width="240" alt="The Android app: the Lamplight shelf" />
+  <img src="docs/screenshots/phone-book.png" width="240" alt="The Android app: the notes of an open book" />
+  <img src="docs/screenshots/phone-moonlight.png" width="240" alt="The Android app: the Moonlight shelf with a sleeping cat" />
 </p>
 
 ## Install
@@ -69,6 +72,9 @@ reads is sent to Anthropic.
 A note that was moved has two more: `place - created, moved - created`. Notes with a higher place come first, and an unmoved note's place is
 when it was created.
 
+A note in a book has those two and two more: `"name of the book", put there - created`. There is no list of books: a book exists while
+notes carry its name.
+
 Times are in milliseconds. A row with empty text is a deleted note, kept for 90 days so other devices hear about it.
 A diagram is part of the text: one line of shortened Excalidraw JSON in a code block marked `excalidraw`. So are colored words:
 `{red:like these}`.
@@ -81,7 +87,7 @@ the same key as Notes gets in, so this is for your own builds. `PlanProvider.kt`
 ## Development
 
 The Android app is Kotlin and Jetpack Compose. The Windows app, in `windows/`, is Rust ([Tauri](https://tauri.app)) with plain
-JavaScript and CodeMirror. Both apps test that they can read a file written by the other, and that they join changes the same way (`shared/`).
+JavaScript and CodeMirror. Both apps test that they can read a file written by the other, and that they join changes and fill the shelf the same way (`shared/`).
 
 The diagram canvas is one web page that both apps share, so the Android build needs Node and `npm install` in `windows/` too.
 

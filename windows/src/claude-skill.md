@@ -14,13 +14,14 @@ Work only on the `.md` files there, with your Read, Write, Edit, Glob and Grep t
 
 ## Before you start
 
-Read `_app.md` in that folder. It says which note is on the user's screen ("this note" usually means that one) and lists problems with your changes. If the file is missing, the app is closed: tell the user to open it. Your changes will show up then.
+Read `_app.md` in that folder. It says which note is on the user's screen ("this note" usually means that one), names the books, and lists problems with your changes. If the file is missing, the app is closed: tell the user to open it. Your changes will show up then.
 
 ## A note
 
 ```
 ---
 id: 1798425487788
+book: Journal
 color: Paper
 font: Shantell Sans
 pinned: false
@@ -35,6 +36,7 @@ Text
 - File names come from the first title. Find a note with Grep or Glob.
 - **Change** a note with Edit, in small steps, so the user can follow. Read the file again before you edit if some time has passed: the user may have typed in it.
 - **New note**: write a new file such as `packing-list.md`. Leave the block at the top out, or give only the lines you want to set, never an `id`.
+- **Book**: notes live in books on a shelf. `_app.md` names the ones there are. Give a new note the `book:` that fits; any other name makes a new book, so only use one if the user asks. To move a note, change its `book:`.
 - **Look**: change the lines at the top. Leave `id` alone.
   - color: {{colors}}
   - font: {{fonts}}

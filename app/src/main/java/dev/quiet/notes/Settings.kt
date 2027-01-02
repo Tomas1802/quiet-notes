@@ -17,12 +17,20 @@ class Settings(context: Context) {
     /** Null follows the phone's light or dark mode. */
     var theme by mutableStateOf(NoteThemes.find { it.name == prefs.getString("theme", null) })
         private set
+    /** Whether the lamp of Lamplight is on. */
+    var lit by mutableStateOf(prefs.getBoolean("lit", true))
+        private set
     var arrangement by mutableStateOf(Arrangement.entries.find { it.name == prefs.getString("view", null) } ?: Arrangement.Grid)
         private set
 
     fun use(choice: NoteTheme?) {
         theme = choice
         prefs.edit().putString("theme", choice?.name).apply()
+    }
+
+    fun switchLamp() {
+        lit = !lit
+        prefs.edit().putBoolean("lit", lit).apply()
     }
 
     fun use(choice: Arrangement) {

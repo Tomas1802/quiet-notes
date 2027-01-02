@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Date
+
+private const val SWATCHES = 4 // in a row
+
+enum class Sheet { None, Menu, Drive }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,9 +77,10 @@ fun MenuSheet(drive: Drive, settings: Settings, onDrive: () -> Unit, onDismiss: 
         }
     }
     Title("Theme")
-    FlowRow(horizontalArrangement = spacedBy(10.dp), verticalArrangement = spacedBy(12.dp), maxItemsInEachRow = 4) {
+    FlowRow(horizontalArrangement = spacedBy(10.dp), verticalArrangement = spacedBy(12.dp), maxItemsInEachRow = SWATCHES) {
         Swatch("Phone", settings.theme == null, listOf(DefaultLight, DefaultDark), Modifier.weight(1f)) { settings.use(null as NoteTheme?) }
         for (theme in NoteThemes) Swatch(theme.name, settings.theme === theme, listOf(theme), Modifier.weight(1f)) { settings.use(theme) }
+        repeat((SWATCHES - (NoteThemes.size + 1) % SWATCHES) % SWATCHES) { Spacer(Modifier.weight(1f)) } // the last ones keep their size
     }
     Row(
         Modifier.fillMaxWidth().clip(NoteShape).background(colors.background).clickable(onClick = onDrive).padding(16.dp),
@@ -102,7 +108,7 @@ private fun Swatch(name: String, selected: Boolean, themes: List<NoteTheme>, mod
     ) {
         val edge = if (selected) Modifier.border(2.5.dp, colors.primary, NoteShape) else Modifier.border(1.dp, colors.onSurface.copy(alpha = 0.15f), NoteShape)
         Row(Modifier.fillMaxWidth().height(56.dp).clip(NoteShape).then(edge)) {
-            for (theme in themes) Box(Modifier.weight(1f).fillMaxHeight().background(theme.background), Alignment.Center) {
+            for (theme in themes) Box(Modifier.weight(1f).fillMaxHeight().background(theme.scene.wall), Alignment.Center) {
                 Row(
                     Modifier.size(if (themes.size > 1) 24.dp else 38.dp, 28.dp).clip(NoteShape).background(theme.paper).padding(7.dp),
                     spacedBy(3.dp), Alignment.CenterVertically,

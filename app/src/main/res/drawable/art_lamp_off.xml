@@ -1,0 +1,11 @@
+<!-- The lamp on the Lamplight shelf. Only the colors differ between lamp_on and lamp_off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="110dp" android:height="190dp" android:viewportWidth="110" android:viewportHeight="190">
+    <path android:fillColor="#8C5F45" android:pathData="M26,190c0,-12 12,-17 29,-17s29,5 29,17z" />
+    <path android:fillColor="#A87655" android:pathData="M51,78h8v98h-8z" />
+    <path android:strokeColor="#E9C79A" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M78,80v34" />
+    <path android:fillColor="#E9C79A" android:pathData="M78,114a5,5 0 1 0 0.01,0z" />
+    <path android:fillColor="#3D3B55" android:pathData="M36,80h38c-2,9 -9,13 -19,13s-17,-4 -19,-13z" />
+    <path android:fillColor="#5A5570" android:pathData="M8,82C8,38 27,8 55,8s47,30 47,74c-30,5 -64,5 -94,0z" />
+    <path android:strokeColor="#9794A8" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,64c3,-20 11,-33 22,-40" />
+</vector>

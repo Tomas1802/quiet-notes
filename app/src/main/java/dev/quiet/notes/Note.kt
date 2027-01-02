@@ -26,6 +26,10 @@ data class Note(
     val order: Long = id,
     /** When it was last given a place. Apart from [modified], so moving a note never beats newer text from another device. */
     val moved: Long = 0,
+    /** The name of the book it's in. Notes from before there were books have none. */
+    val book: String = "",
+    /** When it was put in that book, which decides between two devices. */
+    val filed: Long = 0,
 ) {
     val flags get() = (if (pinned) 1 else 0) + (if (archived) 2 else 0) + (if (justified) 4 else 0) + (if (paged) 8 else 0)
 }
@@ -71,12 +75,17 @@ fun reorder(notes: List<Note>, at: Int, now: Long): List<Pair<Long, Long>> {
     return changes
 }
 
-/** One gzipped JSON row per note: [id, modified - id, flags, font, color, text], plus order - id and moved - id if it was moved. Any unzip tool opens it. */
+/**
+ * One gzipped JSON row per note: [id, modified - id, flags, font, color, text], plus order - id and moved - id if it was moved,
+ * plus the book and filed - id if it is in one. Any unzip tool opens it.
+ */
 fun encode(notes: List<Note>): ByteArray {
     val rows = JSONArray()
     for (n in notes) {
         val row = JSONArray().put(n.id).put(n.modified - n.id).put(n.flags).put(n.font).put(n.color).put(n.text)
-        rows.put(if (n.moved == 0L) row else row.put(n.order - n.id).put(n.moved - n.id))
+        if (n.moved != 0L || n.filed != 0L) row.put(n.order - n.id).put(n.moved - n.id)
+        if (n.filed != 0L) row.put(n.book).put(n.filed - n.id)
+        rows.put(row)
     }
     val out = ByteArrayOutputStream()
     val gzip = object : GZIPOutputStream(out) {
@@ -106,10 +115,12 @@ fun decode(bytes: ByteArray): List<Note> {
             val id = row.getLong(0)
             val flags = row.getInt(2)
             val moved = row.length() > 7
+            val filed = row.length() > 9
             Note(
                 id, id + row.getLong(1), row.getString(5), row.getInt(3), row.getInt(4),
                 pinned = flags and 1 != 0, archived = flags and 2 != 0, justified = flags and 4 != 0, paged = flags and 8 != 0,
                 order = if (moved) id + row.getLong(6) else id, moved = if (moved) id + row.getLong(7) else 0,
+                book = if (filed) row.getString(8) else "", filed = if (filed) id + row.getLong(9) else 0,
             )
         }
     } catch (e: IOException) {

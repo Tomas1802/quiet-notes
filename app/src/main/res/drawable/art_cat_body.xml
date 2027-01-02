@@ -1,0 +1,6 @@
+<!-- The cat on the Moonlight shelf: the part that breathes. It lies on the line y = 81. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="176dp" android:height="150dp" android:viewportWidth="176" android:viewportHeight="150">
+    <path android:fillColor="#151B33" android:pathData="M14,81C10,48 38,20 82,18c46,-2 76,26 74,63z" />
+    <path android:strokeColor="#7F90C4" android:strokeWidth="2.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M52,27c20,-10 52,-10 74,2" />
+</vector>

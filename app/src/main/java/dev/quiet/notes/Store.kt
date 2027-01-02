@@ -71,16 +71,30 @@ class Store(private val context: Context) {
         get() = prefs.getString("email", null)
         private set(value) = prefs.edit().putString("email", value).apply()
 
+    private var started = Note(0)
+
+    /** Says in which [book] the note [id] goes, if it doesn't exist yet. */
+    fun start(id: Long, book: String) {
+        started = Note(id, font = DEFAULT_FONT, book = book, filed = if (book.isEmpty()) 0 else id)
+    }
+
     /** A note that doesn't exist yet starts out blank. */
     fun find(id: Long): Note =
-        notes.find { it.id == id } ?: Note(id, font = DEFAULT_FONT)
+        notes.find { it.id == id } ?: started.takeIf { it.id == id } ?: Note(id, font = DEFAULT_FONT)
 
     fun edit(id: Long, change: Note.() -> Note) {
         val old = find(id)
         val new = old.change()
         if (new == old) return
         // Always later than the version it replaces, even if another device's clock runs ahead.
-        put(new.copy(modified = maxOf(System.currentTimeMillis(), old.modified + 1)))
+        val now = System.currentTimeMillis()
+        val filed = if (new.book == old.book || new.filed != old.filed) new.filed else maxOf(now, old.filed + 1)
+        put(new.copy(modified = maxOf(now, old.modified + 1), filed = filed))
+    }
+
+    /** Counts as one step later than before, and not as now, so that the book keeps its place on the shelf. */
+    fun renameBook(from: String, to: String) {
+        if (to != from) notes.filter { it.shelf == from && it.text.isNotBlank() }.forEach { edit(it.id) { copy(book = to, filed = filed + 1) } }
     }
 
     /** For a change from outside, after which Android may stop the app at once. True if it's saved; Drive follows. */

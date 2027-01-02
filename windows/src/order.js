@@ -22,9 +22,10 @@ export function reorder(notes, at, now = Date.now()) {
   return changes
 }
 
-/** Two versions of a note as one: the newest text and look, in the newest place. On a tie `theirs` wins. */
+/** Two versions of a note as one: the newest text and look, in the newest place and the newest book. On a tie `theirs` wins. */
 export function newest(mine, theirs) {
   if (!mine) return theirs
   const { order, moved } = mine.moved > theirs.moved ? mine : theirs
-  return { ...(mine.modified > theirs.modified ? mine : theirs), order, moved }
+  const { book, filed } = mine.filed > theirs.filed ? mine : theirs
+  return { ...(mine.modified > theirs.modified ? mine : theirs), order, moved, book, filed }
 }

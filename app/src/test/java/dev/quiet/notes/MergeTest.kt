@@ -34,6 +34,19 @@ class MergeTest {
         }
     }
 
+    @Test fun `a book stays when another device does not know about it`() {
+        val filed = note(20, "a").copy(book = "Work", filed = 20)
+        val typed = note(30, "a b") // by an older version of the app
+        val both = typed.copy(book = "Work", filed = 20)
+        for (base in listOf(null, note(10, "a"), filed)) {
+            assertEquals(both, join(filed, typed, base))
+            assertEquals(both, join(typed, filed, base))
+        }
+        assertEquals("Ideas", join(both, note(25, "a").copy(book = "Ideas", filed = 25), null).book)
+        val tie = filed.copy(book = "Zoo")
+        assertEquals(join(filed, tie, null), join(tie, filed, null))
+    }
+
     @Test fun `a change of look does not undo a tick`() =
         assertEquals(note(31, "- [x] a").copy(pinned = true), join(note(20, "- [x] a"), note(30, "- [ ] a").copy(pinned = true), note(10, "- [ ] a")))
 

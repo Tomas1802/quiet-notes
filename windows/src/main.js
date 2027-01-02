@@ -1,15 +1,17 @@
 import Sortable from 'sortablejs'
 import './style.css'
 import { backend } from './backend.js'
-import { createBridge, mergeTexts, onlyTicked } from './claude.js'
+import { bookOf, booksOf, LEFTOVER, named } from './books.js'
+import { createBridge, mergeTexts, onlyTicked, versionOf } from './claude.js'
 import { createClaudeView } from './claude-view.js'
 import { findDiagrams, loadCanvas, picture, unpack } from './diagram.js'
 import { createEditor } from './editor.js'
 import { icon } from './icons.js'
-import { colors, defaultFont, fontOrder, fonts, inks, noteStyle, themes, views } from './look.js'
+import { colors, defaultFont, fontOrder, fonts, inks, lampOff, noteStyle, sceneOf, systemTheme, themes, views } from './look.js'
 import { escape, firstLine, pageHtml, preview } from './markdown.js'
 import { byOrder, newest, reorder } from './order.js'
 import { createReader } from './reader.js'
+import { askName, choicesHtml, coverStyle, shelfHtml, titleHtml } from './shelf.js'
 import { startUpdater } from './updater.js'
 
 const SAVE_DELAY_MS = 800
@@ -20,15 +22,19 @@ const HOLD_MS = 450
 const HOLD_SLACK_PX = 8
 
 const $ = (id) => document.getElementById(id)
-const [board, next, page, panel, canvas, options, menu, driveBox] = ['board', 'next', 'page', 'panel', 'canvas', 'options', 'menu', 'drive'].map($)
-const shelves = [...board.querySelectorAll('section')] // the pinned notes, then the others
+const [shelf, board, next, page, panel, canvas, options, menu, driveBox] = ['shelf', 'board', 'next', 'page', 'panel', 'canvas', 'options', 'menu', 'drive'].map($)
+const sections = [...board.querySelectorAll('section')] // the pinned notes, then the others
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 let notes = []
 let drive = { state: 'off' }
 let signing = {} // { waiting } while Google's page is open in the browser, { why } if that went wrong
-let place = 'notes'
+let place = 'shelf' // or 'book', or 'archive'
+let inside = null // name of the book that is open
+let picking = false // the shelf asks which book a new note is for
+let shelfAt = 0 // how far the shelf was scrolled when a book was opened
 let open = null // id of the note on the page
+let startedIn = '' // the book that the note on the page is for, until it exists
 let reading = false // the open note is shown as pages
 let held = null // id of the note whose options are open
 let drawing = null // the open canvas: which note and diagram it shows, and how to play or close it
@@ -38,6 +44,7 @@ let inView = false // the window was on screen a moment ago; asking takes a whil
 let pressed = false // a card is held or dragged, so the board must stay as it is
 let glowing = new Map() // until when each card shows that Claude changed it
 let drawn = ''
+let drawnShelf = ''
 let drawnDrive = ''
 
 const editor = createEditor($('editor'), { onChange: (text) => { followed = null; edit(open, { text }) }, onCaret: paintInk, openDiagram, dark: () => currentTheme().dark })
@@ -51,20 +58,24 @@ const reader = createReader($('reader'), {
 
 // ---- notes ----
 
+const books = () => booksOf(notes)
+
 /** A note that doesn't exist yet starts out blank. */
 function find(id) {
+  const book = id === open ? startedIn : ''
   return notes.find((n) => n.id === id)
-    ?? { id, modified: id, order: id, moved: 0, text: '', font: defaultFont, color: 0, pinned: false, archived: false, justified: false, paged: false }
+    ?? { id, modified: id, order: id, moved: 0, book, filed: book ? id : 0, text: '', font: defaultFont, color: 0, pinned: false, archived: false, justified: false, paged: false }
 }
 
 function edit(id, change) {
   const old = find(id)
   // Always later than the version it replaces, even if another device's clock runs ahead.
-  const note = { ...old, ...change, modified: Math.max(Date.now(), old.modified + 1) }
+  const filed = change.book === undefined || change.book === old.book ? old.filed : Math.max(Date.now(), old.filed + 1)
+  const note = { ...old, filed, ...change, modified: Math.max(Date.now(), old.modified + 1) }
   put(note)
   if (id === open) paintPage()
   if (id === held) { paintOptions(); render() }
-  return note.modified
+  return versionOf(note)
 }
 
 function put(note) {
@@ -117,29 +128,59 @@ function card(note) {
 }
 
 function render() {
-  const archive = place === 'archive'
-  if (!pressed) drawBoard(archive)
-  next.hidden = archive
+  const all = books()
+  const book = all.find((b) => b.name === inside)
+  if (place === 'book' && !book) place = 'shelf' // its last note left
+  const scene = sceneOf(currentTheme())
+  document.body.dataset.place = place
+  shelf.hidden = place !== 'shelf'
+  board.hidden = place === 'shelf'
+  next.hidden = place === 'archive'
+  $('spine').hidden = place !== 'book'
+  document.body.style = place === 'book' ? coverStyle(book, scene) : ''
+  if (place === 'shelf') drawShelf(all, scene)
+  else if (!pressed) drawBoard(place === 'archive')
+  redraw($('title'), place === 'archive' ? '' : titleHtml(place === 'book' ? book : null, scene, { lit: settings.lit, picking, empty: !all.length }))
+  redraw(next, picking ? '<span>Pick a book and start writing.<u>Not now</u></span>' : '<span class="caret"></span><span>Write here</span>')
+  next.classList.toggle('asking', picking)
   next.style = noteStyle({ font: defaultFont, color: 0 })
-  for (const tab of document.querySelectorAll('[data-place]')) tab.setAttribute('aria-pressed', tab.dataset.place === place)
+  for (const tab of document.querySelectorAll('[data-go]')) tab.setAttribute('aria-pressed', tab.dataset.go === place)
   renderDrive()
 }
 
+/** Changes `el` only if needed, so that what is in use there stays. */
+function redraw(el, html) {
+  if (el.drawn !== html) el.innerHTML = html
+  el.drawn = html
+}
+
+function drawShelf(all, scene) {
+  const gutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gutter'))
+  const html = shelfHtml(all, scene, { lit: settings.lit, width: shelf.clientWidth, gutter })
+  shelf.className = `${picking ? 'picking' : ''} ${settings.lit ? '' : 'dark'}`
+  if (html === drawnShelf) return
+  const focused = shelf.contains(document.activeElement) && document.activeElement
+  shelf.innerHTML = drawnShelf = html
+  if (focused) (focused.matches('.lamp') ? shelf.querySelector('.lamp') : spineOf(focused.dataset.book))?.focus()
+}
+new ResizeObserver(() => { if (place === 'shelf') render() }).observe(shelf)
+
+const spineOf = (name) => shelf.querySelector(`[data-book="${CSS.escape(name)}"]`)
+
 function drawBoard(archive) {
-  const shown = notes.filter((n) => n.archived === archive && n.text.trim()).sort(byOrder)
+  const shown = notes.filter((n) => n.archived === archive && n.text.trim() && (archive || bookOf(n) === inside)).sort(byOrder)
   const parts = [shown.filter((n) => n.pinned), shown.filter((n) => !n.pinned)]
   const html = parts.map((part) => part.map(card).join(''))
   const state = [archive, settings.view, ...html].join('<hr>')
   if (state === drawn) return
   const focused = board.contains(document.activeElement) && document.activeElement.dataset.id
   board.className = settings.view
-  shelves.forEach((shelf, i) => { shelf.innerHTML = html[i] })
+  sections.forEach((section, i) => { section.innerHTML = html[i] })
   drawn = state
   board.querySelectorAll('h2').forEach((title, i) => { title.hidden = !parts[0].length || !parts[i].length })
   const empty = board.querySelector('.empty')
   empty.hidden = shown.length > 0
-  empty.textContent = archive ? 'Nothing archived. Hold a note, or right-click it, and choose Archive to put it away here.'
-    : 'Nothing written yet. The blank page below is yours.'
+  empty.textContent = 'Nothing archived. Hold a note, or right-click it, and choose Archive to put it away here.'
   if (focused) cardOf(focused)?.focus()
   pack()
   for (const image of board.querySelectorAll('img')) image.onload = pack
@@ -157,7 +198,7 @@ function pack() {
 new ResizeObserver(pack).observe(board)
 document.fonts.addEventListener('loadingdone', pack)
 
-/** Keeps the note at `at` there. `cards` are its shelf's cards as they are shown now. */
+/** Keeps the note at `at` there. `cards` are its section's cards as they are shown now. */
 function keepOrder(cards, at) {
   for (const [id, order] of reorder(cards.map((c) => find(Number(c.dataset.id))), at)) {
     put({ ...find(id), order, moved: Math.max(Date.now(), find(id).moved + 1) })
@@ -165,8 +206,8 @@ function keepOrder(cards, at) {
   render()
 }
 
-for (const shelf of shelves) {
-  Sortable.create(shelf, {
+for (const section of sections) {
+  Sortable.create(section, {
     animation: 180,
     forceFallback: true, // the web view keeps the browser's own dragging for files
     fallbackTolerance: HOLD_SLACK_PX,
@@ -178,7 +219,7 @@ for (const shelf of shelves) {
     scrollSpeed: 14,
     onStart: letGo,
     onEnd: ({ item, oldIndex, newIndex }) => {
-      if (newIndex !== oldIndex) keepOrder([...shelf.children], [...shelf.children].indexOf(item))
+      if (newIndex !== oldIndex) keepOrder([...section.children], [...section.children].indexOf(item))
     },
   })
 }
@@ -209,9 +250,10 @@ async function morph(from, change, to) {
   if (target) target.style.viewTransitionName = ''
 }
 
-async function openNote(id, from, { toWrite = false } = {}) {
+async function openNote(id, from, { toWrite = false, book = '' } = {}) {
   if (open !== null) return
   open = id
+  startedIn = book
   await morph(from, () => {
     panel.hidden = true
     page.showModal()
@@ -226,11 +268,57 @@ async function closeNote() {
   if (id === null) return
   left = id === followed ? id : null
   followed = null
-  await morph(page, () => { open = null; page.close(); render() }, () => cardOf(id) ?? (next.hidden ? null : next))
+  const book = bookOf(find(id))
+  await morph(page, () => { open = null; page.close(); render() }, () => (place === 'shelf' ? spineOf(book) : cardOf(id)) ?? (next.hidden ? null : next))
   sync()
 }
 
-const newNote = () => openNote(Date.now(), next)
+// ---- books ----
+
+async function openBook(name) {
+  shelfAt = scrollY
+  await morph(spineOf(name), () => { place = 'book'; inside = name; render(); scrollTo(0, 0); $('spine').focus() }, () => $('spine'))
+}
+
+async function closeBook() {
+  await morph($('spine'), () => { place = 'shelf'; render(); scrollTo(0, shelfAt); spineOf(inside)?.focus() }, () => spineOf(inside))
+}
+
+async function startNote(book, from) {
+  picking = false
+  await openNote(Date.now(), from, { book })
+  render()
+}
+
+/** Every note starts in a book: the open one, or one that the person picks. */
+function newNote() {
+  if (open !== null || $('naming').open || options.open) return
+  if (place === 'book') return startNote(inside, next)
+  place = 'shelf'
+  if (!books().length) return nameBook('Start writing', (name) => startNote(name, next))
+  picking = !picking
+  render()
+  if (picking) shelf.querySelector('.spine').focus()
+}
+
+/** The book that a name gives, as it would stand on the shelf among these `others`. */
+function bookNamed(name, others) {
+  const exact = named(name, others)
+  const note = { ...find(Date.now()), text: 'new', book: exact, filed: Date.now() }
+  return exact && booksOf([...others, note]).find((b) => b.name === exact)
+}
+const nameBook = (action, done, from) => askName($('naming'), {
+  action: (name) => (from && notes.some((n) => n.text.trim() && bookOf(n) === name && name !== from) ? 'Join the books' : action),
+  done, name: from, scene: sceneOf(currentTheme()),
+  look: (name) => bookNamed(name, notes.filter((n) => bookOf(n) !== from)), // it may only change its capitals
+})
+
+function renameBook(from, to) {
+  // One step later than before, and not now, so that the book keeps its place on the shelf.
+  if (to !== from) for (const note of notes.filter((n) => bookOf(n) === from && n.text.trim())) edit(note.id, { book: to, filed: note.filed + 1 })
+  inside = to
+  render()
+}
 
 function button(el, name, label, pressed) {
   el.innerHTML = icon(name)
@@ -277,10 +365,12 @@ const switches = [
 function openOptions(id) {
   if (options.open) return
   held = id
+  const [all, own] = [books(), bookOf(find(id))] // its own book may only have archived notes
   const radio = (kind, i, look, name, label = '') =>
     `<button role="radio" data-kind="${kind}" data-value="${i}" style="${noteStyle(look)}" ${label && `aria-label="${label}" title="${label}"`}>${name}</button>`
   options.innerHTML = `<h2>${firstLine(find(id).text)}</h2>
     <div class="switches">${switches.map(([key, name, label]) => `<button data-switch="${key}">${icon(name)}${label}</button>`).join('')}</div>
+    ${choicesHtml(all.some((b) => b.name === own) ? all : [...all, bookNamed(own, notes)], sceneOf(currentTheme()))}
     <div class="colors" role="radiogroup" aria-label="Background color">${colors.map((c, i) => radio('color', i, { color: i }, '', c.name)).join('')}</div>
     <div class="fonts" role="radiogroup" aria-label="Font">${fontOrder.map((i) => radio('font', i, { font: i }, fonts[i].name)).join('')}</div>
     <button class="danger" data-delete="ask">${icon('delete')}Delete</button>
@@ -294,6 +384,7 @@ function paintOptions() {
   const note = find(held)
   options.style = noteStyle(note)
   for (const el of options.querySelectorAll('[data-switch]')) el.setAttribute('aria-pressed', note[el.dataset.switch])
+  for (const el of options.querySelectorAll('[role=radio][data-book]')) el.setAttribute('aria-checked', el.dataset.book === bookOf(note))
   for (const el of options.querySelectorAll('[data-kind]')) el.setAttribute('aria-checked', Number(el.dataset.value) === note[el.dataset.kind])
 }
 
@@ -304,9 +395,16 @@ function askToDelete(ask) {
 }
 
 options.addEventListener('click', (e) => {
-  const { switch: key, kind, value, delete: answer } = e.target.closest('button')?.dataset ?? {}
+  const { switch: key, kind, value, delete: answer, book } = e.target.closest('button')?.dataset ?? {}
+  const move = (name) => {
+    edit(held, { book: name })
+    options.close()
+    if (place === 'shelf') shelf.querySelector('.spine').focus() // the book lost its last note
+  }
   if (kind) edit(held, { [kind]: Number(value) })
   if (key) edit(held, { [key]: !find(held)[key], ...(key === 'archived' && { pinned: false }) })
+  if (book) move(book)
+  if (book === '') nameBook('Move it there', move)
   if (answer === 'ask' || answer === 'no') askToDelete(answer === 'ask')
   if (answer === 'yes') edit(held, { text: '' })
   if (key === 'archived' || answer === 'yes') options.close() // it left the board
@@ -391,7 +489,8 @@ async function openDiagram(diagram, shown = diagram?.source) {
 
 const bridge = createBridge({
   api: backend.claude,
-  notes: () => notes,
+  notes: () => notes.map((n) => (n.book ? n : { ...n, book: LEFTOVER })),
+  books: () => books().map((b) => b.name),
   refresh: () => Promise.race([sync(), new Promise((resolve) => { setTimeout(resolve, SLOW_DRIVE_MS) })]),
   busy: (id) => drawing !== null && drawing.id === id && drawing.busy(),
   apply: applyClaude,
@@ -430,15 +529,17 @@ function newDiagram(was, now) {
 }
 
 /** Makes a change by Claude, shows it happening, and returns the note's new version. The person's own open note never goes away for it. */
-async function applyClaude(id, change) {
+async function applyClaude(id, asked) {
   const before = find(id)
   const isNew = !notes.some((n) => n.id === id)
+  const book = asked.book ?? (isNew ? LEFTOVER : undefined)
+  const change = book === undefined ? asked : { ...asked, book: named(book, notes) }
   const free = (open === null || open === followed) && !options.open && id !== left && inView
   const follow = claude.follows() && free && !change.archived && change.text !== before.text && !onlyTicked(before.text, change.text)
   if (follow && open !== id) {
     drawing?.done()
     if (open !== null) await closeNote()
-    await openNote(id, cardOf(id) ?? next, { toWrite: true })
+    await openNote(id, (place === 'shelf' ? spineOf(change.book ?? bookOf(before)) : cardOf(id)) ?? next, { toWrite: true })
     followed = id
     left = null
   }
@@ -471,10 +572,14 @@ async function applyClaude(id, change) {
 
 const settings = {
   get theme() { return themes.find((t) => t.name === localStorage.theme) },
+  get lit() { return localStorage.lamp !== 'off' },
   get view() { return views.some((v) => v.id === localStorage.view) ? localStorage.view : 'grid' },
 }
 
-const currentTheme = () => settings.theme ?? themes.find((t) => t.dark === systemDark.matches)
+function currentTheme() {
+  const theme = settings.theme ?? systemTheme(systemDark.matches)
+  return theme.name === lampOff.name && !settings.lit ? lampOff : theme
+}
 
 function applyLook() {
   const chosen = settings.theme
@@ -484,14 +589,21 @@ function applyLook() {
   colors.forEach((c, i) => root.setProperty(`--c${i}`, (theme.dark ? c.dark : c.light) ?? theme.paper))
   for (const ink of inks) root.setProperty(`--${ink.name}`, theme.dark ? ink.dark : ink.light)
   root.colorScheme = theme.dark ? 'dark' : 'light'
-  Promise.resolve(backend.dark(chosen ? theme.dark : null)).catch(console.error)
+  const scene = sceneOf(theme)
+  const wall = { wall: scene.wall, 'wall-ink': scene.ink, 'wall-soft': scene.soft, board: scene.board, edge: scene.edge, under: scene.under }
+  for (const [part, color] of Object.entries(wall)) root.setProperty(`--${part}`, color)
+  const sheet = scene.page ?? [theme.paper, theme.soft, theme.accent]
+  for (const [i, part] of ['sheet', 'sheet-ink', 'sheet-caret'].entries()) root.setProperty(`--${part}`, sheet[i])
+  root.setProperty('--wall-scheme', theme.dark || theme.scene ? 'dark' : 'light') // both walls of their own are dark
+  root.setProperty('--book-font', `F${scene.font}`)
+  Promise.resolve(backend.dark(chosen ? theme.dark || Boolean(theme.scene) : null)).catch(console.error)
 
   menu.querySelector('.views').innerHTML = views.map((v) =>
     `<button role="radio" data-view="${v.id}" aria-checked="${v.id === settings.view}">${icon(v.icon)}${v.name}</button>`).join('')
   const swatch = (name, shades) => `<button role="radio" data-theme="${name}" aria-checked="${name === (chosen?.name ?? '')}">
-    <span class="desks">${shades.map((t) => `<span style="background:${t.desk}"><span style="background:${t.paper};color:${t.ink}"><i style="background:${t.accent}"></i></span></span>`).join('')}</span>${name || 'Windows'}</button>`
+    <span class="desks">${shades.map((t) => `<span style="background:${sceneOf(t).wall}"><span style="background:${t.paper};color:${t.ink}"><i style="background:${t.accent}"></i></span></span>`).join('')}</span>${name || 'Windows'}</button>`
   menu.querySelector('.themes').innerHTML =
-    swatch('', [themes.find((t) => !t.dark), themes.find((t) => t.dark)]) + themes.map((t) => swatch(t.name, [t])).join('')
+    swatch('', [systemTheme(false), systemTheme(true)]) + themes.map((t) => swatch(t.name, [t])).join('')
 }
 
 // ---- Google Drive ----
@@ -550,9 +662,25 @@ const paintStartup = async () => startup.setAttribute('aria-checked', await back
 for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = icon(el.dataset.icon)
 
 document.querySelector('nav').addEventListener('click', (e) => {
-  place = e.target.closest('[data-place]')?.dataset.place ?? place
+  const { go } = e.target.closest('[data-go]')?.dataset ?? {}
+  if (!go) return
+  if (go === 'shelf' && place === 'book') return closeBook()
+  place = go
+  picking = false
   render()
 })
+shelf.addEventListener('click', (e) => {
+  const target = e.target.closest('button')
+  const { book } = target?.dataset ?? {}
+  if (target?.matches('.lamp')) {
+    localStorage.lamp = settings.lit ? 'off' : 'on'
+    applyLook()
+    render()
+  } else if (book === '') nameBook('Start writing', (name) => startNote(name, next))
+  else if (book) picking ? startNote(book, target) : openBook(book)
+})
+$('spine').addEventListener('click', closeBook)
+$('title').addEventListener('click', (e) => { if (e.target.closest('#rename')) nameBook('Rename', (name) => renameBook(inside, name), inside) })
 board.addEventListener('click', (e) => {
   const note = e.target.closest('.note')
   // Letting go after a long press or a drag is no click.
@@ -597,6 +725,8 @@ driveBox.addEventListener('click', (e) => {
 })
 addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newNote() }
+  if (e.key !== 'Escape' || document.querySelector('dialog[open], :popover-open') || drawing) return
+  if (picking) { picking = false; render() } else if (place === 'book') closeBook()
 })
 addEventListener('storage', () => { applyLook(); render() }) // the two halves of the design preview share one look
 systemDark.addEventListener('change', () => { applyLook(); render() })

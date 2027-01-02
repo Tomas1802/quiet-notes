@@ -39,22 +39,22 @@ function sampleBackend() {
   const hour = 3_600_000
   const note = (hoursAgo, text, look = {}) => {
     const at = Date.now() - Math.round(hoursAgo * hour)
-    return { id: at, modified: at, order: at, moved: 0, text, font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false, ...look }
+    return { id: at, modified: at, order: at, moved: 0, book: 'Notes', filed: at, text, font: 0, color: 0, pinned: false, archived: false, justified: false, paged: false, ...look }
   }
   const notes = [
-    note(30, "# Reading list\n1. The Left Hand of Darkness\n2. Piranesi\n3. A Psalm for the Wild-Built\n\n> Start with **Piranesi**, it's short.", { font: 1, color: 1, pinned: true }),
-    note(1, '# Garden\n- [x] Water the basil\n- [ ] Repot the fern\n- [ ] Buy soil', { font: 4, color: 2 }),
-    note(3, "## Mom's birthday\nTuesday 14, dinner at *eight*. Book the table by the window.", { font: 2, color: 6 }),
-    note(6, 'wifi at the cabin\n`pinos-2024`', { font: 5 }),
-    note(9, 'Idea: walk to work on Fridays and take a different street every time.', { font: 13, color: 4 }),
-    note(26, '# Lisbon in May\n- [x] Flights\n- [ ] Somewhere to stay in Graça\n- [ ] Ask Ana about the ceramics place\n- Tram 28 early, before the queues', { font: 7, color: 3 }),
-    note(31, 'Things that went well this week\n- finished the long run\n- called grandpa\n- fixed the kitchen drawer', { font: 3 }),
-    note(40, '# How Notes syncs\n```excalidraw\n' + sampleDiagram.trim() + '\n```\nThe newest edit wins.'),
-    note(50, '## Lentil soup\nOnion, carrot, cumin, *a lot* of lemon. Blend half.', { font: 10, color: 5 }),
-    note(75, 'Return the drill to Leo', { font: 6 }),
-    note(98, '# Talk outline\n1. Why small tools\n2. One file, no server\n3. Demo\n4. Questions', { font: 9, color: 1 }),
-    note(20, STORY, { font: 1, color: 3, justified: true, paged: true }),
-    note(400, '# Old recipe\nLentils, cumin, lemon', { font: 1, color: 5, archived: true }),
+    note(30, "# Reading list\n1. The Left Hand of Darkness\n2. Piranesi\n3. A Psalm for the Wild-Built\n\n> Start with **Piranesi**, it's short.", { book: 'Reading', font: 1, color: 1, pinned: true }),
+    note(1, '# Garden\n- [x] Water the basil\n- [ ] Repot the fern\n- [ ] Buy soil', { book: 'Garden', font: 4, color: 2 }),
+    note(3, "## Mom's birthday\nTuesday 14, dinner at *eight*. Book the table by the window.", { book: 'Assistant', font: 2, color: 6 }),
+    note(6, 'wifi at the cabin\n`pinos-2024`', { book: 'Home', font: 5 }),
+    note(9, 'Idea: walk to work on Fridays and take a different street every time.', { book: 'Ideas', font: 13, color: 4 }),
+    note(26, '# Lisbon in May\n- [x] Flights\n- [ ] Somewhere to stay in Graça\n- [ ] Ask Ana about the ceramics place\n- Tram 28 early, before the queues', { book: 'Travel', font: 7, color: 3 }),
+    note(31, 'Things that went well this week\n- finished the long run\n- called grandpa\n- fixed the kitchen drawer', { book: 'Journal', font: 3 }),
+    note(40, '# How Notes syncs\n```excalidraw\n' + sampleDiagram.trim() + '\n```\nThe newest edit wins.', { book: 'Work' }),
+    note(50, '## Lentil soup\nOnion, carrot, cumin, *a lot* of lemon. Blend half.', { book: 'Recipes', font: 10, color: 5 }),
+    note(75, 'Return the drill to Leo', { book: 'Assistant', font: 6 }),
+    note(98, '# Talk outline\n1. Why small tools\n2. One file, no server\n3. Demo\n4. Questions', { book: 'Work', font: 9, color: 1 }),
+    note(20, STORY, { book: 'Journal', font: 1, color: 3, justified: true, paged: true }),
+    note(400, '# Old recipe\nLentils, cumin, lemon', { book: 'Recipes', font: 1, color: 5, archived: true }),
   ]
   const signedIn = { state: 'saved', email: 'ana@example.com' }
   let drive = signedIn

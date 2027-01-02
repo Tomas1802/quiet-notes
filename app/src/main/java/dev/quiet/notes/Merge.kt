@@ -8,17 +8,19 @@ private const val MAX_CELLS = 1_000_000L
  *
  * [base] is the last version both sides had. If both changed since, each keeps what it changed, and the newest wins only
  * where they changed the same thing. Without a [base], or if one side didn't change, the newest version wins. A note's
- * place goes by its own time. On a tie the content decides, so that both devices end up with the same note.
+ * place goes by its own time, and so does its book, which an app without books leaves out. On a tie the content decides, so that both devices end up with the same note.
  */
 fun join(mine: Note, other: Note, base: Note?): Note {
     val (new, old) = if (ByAge.compare(mine, other) >= 0) mine to other else other to mine
     val place = if (ByPlace.compare(mine, other) >= 0) mine else other
     val joined = if (base != null && old.modified > base.modified) joinChanges(base, new, old) else new
-    return joined.copy(order = place.order, moved = place.moved)
+    val shelf = if (ByBook.compare(mine, other) >= 0) mine else other
+    return joined.copy(order = place.order, moved = place.moved, book = shelf.book, filed = shelf.filed)
 }
 
 private val ByAge = compareBy<Note>({ it.modified }, { it.text }, { it.font }, { it.color }, { it.pinned }, { it.archived }, { it.justified }, { it.paged })
 private val ByPlace = compareBy<Note>({ it.moved }, { it.order })
+private val ByBook = compareBy<Note>({ it.filed }, { it.book })
 
 private fun joinChanges(base: Note, new: Note, old: Note): Note {
     fun <T> pick(part: (Note) -> T) = part(if (part(new) == part(base)) old else new)
